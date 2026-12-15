@@ -1,0 +1,47 @@
+"""Template for a new web module. Copy this into
+froot/domains/web/modules/<phase>/<name>.py, rename the class, and fill in
+run(). Delete this comment block once you've adapted it.
+
+Rules that mirror the AD modules exactly (see e.g.
+froot/domains/ad/modules/enum/ldap_users.py for a real example):
+  - `id` MUST be "web.<phase>.<name>", e.g. "web.enum.endpoints" — the
+    "web." prefix is how froot/domains/web/cli/commands.py tells your
+    module apart from an AD module that happens to share the same Phase.
+  - Only touch the network through froot.domains.web.proto.http_client.
+    HttpClient, built from the WebAuthContext you get in ctx.auth — never
+    open your own requests/httpx session. That's what lets the audit bus
+    and scope guard see every request a module makes.
+  - Write findings to ctx.graph (froot.model.graph) the same way AD modules
+    do: Node/Edge with a `kind` string of your own choosing — the graph
+    store doesn't care which domain wrote a node, so a web finding (e.g. a
+    leaked credential, an exposed admin panel) can point at the exact same
+    node an AD module already created, and an ACL/attack-path edge can
+    cross domains.
+  - impact=READ_ONLY modules get a free dry_run(); STATE_CHANGING/
+    DESTRUCTIVE modules MUST override dry_run() (enforced at registration).
+"""
+from __future__ import annotations
+
+from froot.core.module import Finding, Impact, Module, ModuleContext, ModuleResult, Phase
+from froot.core.registry import default_registry
+from froot.domains.web.proto.http_client import HttpClient
+
+
+class _TemplateModule(Module):
+    id = "web.enum.template"
+    phase = Phase.ENUM
+    impact = Impact.READ_ONLY
+    summary = "one-line description shown in --help"
+    mirrors = ""  # e.g. a real tool this mirrors, if any
+
+    def run(self, ctx: ModuleContext) -> ModuleResult:
+        base_url = ctx.require_target()
+        client = HttpClient(ctx.auth).connect()
+        try:
+            resp = client.request("GET", "/")
+        finally:
+            client.close()
+        return ModuleResult(findings=[Finding(summary=f"{base_url} responded {resp.status_code}")])
+
+
+default_registry.register(_TemplateModule())

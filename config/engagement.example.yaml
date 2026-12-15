@@ -1,0 +1,32 @@
+# Engagement scope config (DESIGN.md §8.1). Froot refuses every network
+# action until a config like this is loaded via `froot -e <this file> ...`.
+#
+# Copy this file, fill in your own engagement's values, and never commit
+# a real one with live client details.
+
+engagement:
+  id: "ENG-2026-001"
+  authorized_by: "Signed SOW ref / client contact"
+  window:
+    start: "2026-01-01T00:00:00"
+    end: "2026-12-31T23:59:59"
+  operators:
+    - "your-handle"
+
+scope:
+  allow:
+    domains:
+      - "lab.local"          # GOAD or your lab domain
+    networks:
+      - "10.10.0.0/16"
+    hosts:
+      - "dc01.lab.local"
+  deny:
+    - "dc02.lab.local"        # explicit exclusions always win over allow
+
+controls:
+  require_confirmation_for: ["STATE_CHANGING", "DESTRUCTIVE"]
+  dry_run_default: true
+  lockout_guard:
+    enabled: true
+    threshold_margin: 2

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "froot"
+version = "0.1.0"
+description = "Modular penetration testing framework — Active Directory (froot.domains.ad) and web application (froot.domains.web) modules on a shared engine"
+requires-python = ">=3.10"
+dependencies = [
+    "click>=8.1",
+    "ldap3>=2.9.1",
+    "impacket>=0.12.0",
+    "PyYAML>=6.0",
+    "requests>=2.31",
+]
+
+[project.scripts]
+froot = "froot.cli.main:cli"
+
+[tool.setuptools.packages.find]
+include = ["froot*"]
