@@ -73,6 +73,15 @@ def test_transport_fields_default_from_auth_and_override():
         overridden.close()
 
 
+def test_no_proxy_leaves_session_proxies_empty_for_env_resolution():
+    client = HttpClient(WebAuthContext(base_url="https://target.local", anonymous=True))
+    session = client.connect()._session
+    try:
+        assert session.proxies == {}
+    finally:
+        client.close()
+
+
 def test_follow_redirects_configurable_per_request():
     client = HttpClient(WebAuthContext(base_url="https://target.local", anonymous=True))
     client._session = MagicMock()

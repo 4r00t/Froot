@@ -89,7 +89,8 @@ class HttpClient:
             raise HttpError("the 'requests' package is required for web modules")
         self._session = requests.Session()
         self._session.verify = self.verify_tls
-        self._session.proxies = {"http": self.proxy, "https": self.proxy}
+        if self.proxy:
+            self._session.proxies = {"http": self.proxy, "https": self.proxy}
         if self.auth.session_cookie:
             self._apply_cookies(self.auth.session_cookie)
         if self.auth.bearer_token:
