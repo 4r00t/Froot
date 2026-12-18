@@ -53,6 +53,19 @@ def test_network_match(tmp_path):
     guard.check("10.10.5.5")
 
 
+def test_full_url_target_matches_on_host_part():
+    """Web modules pass full base URLs as targets (e.g.
+    "https://app.lab.local:8443/"), not bare hostnames like AD modules
+    do — scope matching must still key off just the host."""
+    from froot.core.scope import ScopeList
+
+    allow = ScopeList(domains=["lab.local"], networks=["10.10.0.0/16"], hosts=["dc01.lab.local"])
+    assert allow.matches("https://dc01.lab.local/login")
+    assert allow.matches("https://app.lab.local:8443/")
+    assert allow.matches("http://10.10.5.5/admin")
+    assert not allow.matches("https://evil.example.com/")
+
+
 def test_deny_always_wins(tmp_path):
     cfg = EngagementConfig.load(_write_config(tmp_path))
     guard = ScopeGuard(cfg)

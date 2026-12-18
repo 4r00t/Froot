@@ -11,8 +11,20 @@ import ipaddress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 import yaml
+
+
+def _host_of(target: str) -> str:
+    """AD targets are bare hostnames/IPs ("dc01.lab.local"); web targets are
+    full base URLs ("https://app.lab.local:8443/"). Scope lists are written
+    in terms of hosts/domains/networks either way, so matching always
+    happens on just the host part. `urlsplit` only recognizes a netloc when
+    the string has a "scheme://" — a bare hostname round-trips unchanged,
+    so this is a no-op for every existing AD target."""
+    parsed = urlsplit(target)
+    return parsed.hostname or target
 
 
 class ScopeError(Exception):
@@ -36,7 +48,7 @@ class ScopeList:
     hosts: list[str] = field(default_factory=list)
 
     def matches(self, target: str) -> bool:
-        target_l = target.lower().rstrip(".")
+        target_l = _host_of(target).lower().rstrip(".")
         if target_l in {h.lower().rstrip(".") for h in self.hosts}:
             return True
         if target_l in {d.lower() for d in self.domains}:
@@ -46,7 +58,7 @@ class ScopeList:
             if target_l.endswith("." + d.lower()):
                 return True
         try:
-            addr = ipaddress.ip_address(target)
+            addr = ipaddress.ip_address(target_l)
         except ValueError:
             return False
         for net in self.networks:
