@@ -1,8 +1,15 @@
 # Froot architecture: AD/web domain split
 
 Froot is now a two-domain framework sharing one core: **AD** (yours) and
-**web** (Yahya's). This document is the map for working on it as a team of
-two without stepping on each other's files.
+**web** (YahyaZaghloul's). This document is the map for working on it as a
+team of two without stepping on each other's files.
+
+## Domain ownership
+
+- **Web domain (`froot/domains/web/**`):** YahyaZaghloul
+  <yahyzaghloul36@gmail.com> is responsible for this domain. Changes to
+  `froot/domains/web/**` are owned by YahyaZaghloul; see
+  `froot/domains/web/README.md`.
 
 ## Why split this way
 
@@ -22,9 +29,11 @@ dependency, not the file count:
 - **`froot/domains/ad/`** — yours. Auth, LDAP/SMB clients, every AD
   module, the BloodHound CE export pipeline, AD's CLI groups
   (`recon`/`enum`/`access`/.../`ldap`/`acl`/`adcs`).
-- **`froot/domains/web/`** — Yahya's. Its own auth type, its own HTTP
-  client, its own modules, its own `froot web <phase> <action>` CLI
-  surface. See `froot/domains/web/README.md`.
+- **`froot/domains/web/`** — YahyaZaghloul's
+  (<yahyzaghloul36@gmail.com>), responsible for the web domain. Its own
+  auth type, its own HTTP client, its own modules, its own
+  `froot web <phase> <action>` CLI surface. See
+  `froot/domains/web/README.md`.
 
 Neither domain package imports the other. The only place that knows both
 exist is the composition root, `froot/cli/main.py` (29 lines: build the
@@ -88,4 +97,4 @@ you is reading through the other's protocol code to approve a PR.
 | `froot/cli/common.py` | shared | `CliState`, `build_state`, engine/scope helpers used by both domains' CLI wiring |
 | `froot/cli/main.py` | shared (thin) | composition root only — rarely needs edits |
 | `froot/domains/ad/` | you | see `froot/domains/ad/README.md` |
-| `froot/domains/web/` | Yahya | see `froot/domains/web/README.md` |
+| `froot/domains/web/` | YahyaZaghloul <yahyzaghloul36@gmail.com> | responsible for the web domain; see `froot/domains/web/README.md` |

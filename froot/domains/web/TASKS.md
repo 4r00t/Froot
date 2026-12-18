@@ -4,6 +4,9 @@ Everything here lives under `froot/domains/web/` (see `README.md` in this
 folder for the layout and the module-authoring contract) and never touches
 `froot/domains/ad/**` or `froot/cli/main.py`. Repo: https://github.com/4r00t/Froot
 
+Domain owner: **YahyaZaghloul** <yahyzaghloul36@gmail.com> is responsible
+for the web domain.
+
 Start with **0**, then pick phases in roughly the order listed — each one
 builds on the last, but recon/enum modules (3) can start as soon as (1) and
 (2) are usable, in parallel with someone polishing (1)/(2) further.

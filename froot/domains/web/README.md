@@ -1,4 +1,7 @@
-# Web domain (owned by Yahya)
+# Web domain (owned by YahyaZaghloul <yahyzaghloul36@gmail.com>)
+
+Domain owner: **YahyaZaghloul** <yahyzaghloul36@gmail.com> is responsible
+for `froot/domains/web/**`.
 
 Everything under this directory is the web-app testing side of Froot. It
 shares `froot/core`, `froot/model`, `froot/audit`, `froot/store`, and
