@@ -280,6 +280,69 @@ def test_lockout_cap_enforced_per_username():
         assert client.request.call_count == 1
 
 
+def test_lockout_cap_scoped_per_path_and_username(monkeypatch):
+    from froot.domains.web.modules.cred import default_creds as default_creds_module
+
+    wp = next(p for p in DEFAULT_CRED_PROFILES if p.technology == "WordPress")
+    custom_wp = DefaultCredProfile(
+        technology=wp.technology,
+        login_path=wp.login_path,
+        username_field=wp.username_field,
+        password_field=wp.password_field,
+        credentials=(
+            ("admin", "admin"),
+            ("admin", "password"),
+            ("editor", "secret"),
+            ("editor", "editor"),
+        ),
+    )
+    monkeypatch.setattr(
+        default_creds_module,
+        "DEFAULT_CRED_PROFILES",
+        (custom_wp,) + tuple(
+            p for p in DEFAULT_CRED_PROFILES if p.technology != "WordPress"
+        ),
+    )
+    graph = _graph_with_techs("WordPress", "Joomla")
+    # threshold 3, default margin 2 -> cap 1 per (path, username).
+    ctx = _ctx(graph=graph, params={"lockout_threshold": 3})
+    module = DefaultCredsModule()
+
+    planned = [
+        (username, password, path)
+        for _, username, password, path in module._planned_attempts(ctx)
+    ]
+    assert planned == [
+        ("admin", "admin", "/wp-login.php"),
+        ("editor", "secret", "/wp-login.php"),
+        ("admin", "admin", "/administrator/index.php"),
+    ]
+
+    attempted = []
+
+    def fake_request(method, path, **kwargs):
+        attempted.append((path, kwargs["data"]))
+        return _resp(200, "Invalid credentials")
+
+    with patch(
+        "froot.domains.web.modules.cred.default_creds.HttpClient"
+    ) as mock_cls:
+        client = mock_cls.return_value.connect.return_value
+        client.request.side_effect = fake_request
+        result = module.run(ctx)
+
+    assert attempted == [
+        ("/wp-login.php", {"log": "admin", "pwd": "admin"}),
+        ("/wp-login.php", {"log": "editor", "pwd": "secret"}),
+        (
+            "/administrator/index.php",
+            {"username": "admin", "passwd": "admin"},
+        ),
+    ]
+    assert result.raw["attempted"] == 3
+    assert result.raw["successes"] == 0
+
+
 def test_login_path_and_failure_marker_overrides():
     graph = _graph_with_techs("WordPress")
     ctx = _ctx(

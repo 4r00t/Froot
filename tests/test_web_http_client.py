@@ -159,6 +159,46 @@ def test_retry_exhaustion_raises_http_error():
     assert sleep.call_args_list == [call(0.5), call(1.0)]
 
 
+def test_post_timeout_is_not_retried_but_get_timeout_is():
+    sleep = MagicMock()
+    client = HttpClient(
+        WebAuthContext(base_url="https://target.local", anonymous=True),
+        max_retries=2,
+        backoff_factor=0.5,
+        sleep=sleep,
+    )
+    client._session = MagicMock()
+    client._session.request.side_effect = requests.exceptions.Timeout("slow")
+
+    with pytest.raises(HttpError, match=r"POST .* failed after 1 attempts: slow"):
+        client.request("POST", "/login")
+    assert client._session.request.call_count == 1
+    assert sleep.call_count == 0
+
+    client._session.request.reset_mock(side_effect=True)
+    client._session.request.side_effect = requests.exceptions.Timeout("slow")
+    with pytest.raises(HttpError, match=r"GET .* failed after 3 attempts: slow"):
+        client.request("GET", "/slow")
+    assert client._session.request.call_count == 3
+    assert sleep.call_args_list == [call(0.5), call(1.0)]
+
+
+def test_non_retryable_http_errors_raise_for_post():
+    sleep = MagicMock()
+    client = HttpClient(
+        WebAuthContext(base_url="https://target.local", anonymous=True),
+        max_retries=2,
+        sleep=sleep,
+    )
+    client._session = MagicMock()
+    client._session.request.side_effect = requests.exceptions.InvalidURL("bad")
+
+    with pytest.raises(requests.exceptions.InvalidURL):
+        client.request("POST", "/login")
+    assert client._session.request.call_count == 1
+    assert sleep.call_count == 0
+
+
 def test_non_connection_errors_are_not_retried():
     sleep = MagicMock()
     client = HttpClient(

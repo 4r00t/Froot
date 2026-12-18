@@ -169,18 +169,19 @@ class DefaultCredsModule(Module):
         limit = attempt_limit(ctx, threshold=self._threshold(ctx))
 
         planned: list[tuple[DefaultCredProfile, str, str, str]] = []
-        used_per_username: dict[str, int] = {}
+        used_per_target: dict[tuple[str, str], int] = {}
         seen: set[tuple[str, str, str, str]] = set()
         for profile in profiles:
             path = override_path or profile.login_path
             for username, password in profile.credentials:
-                if limit is not None and used_per_username.get(username, 0) >= limit:
+                target = (path, username)
+                if limit is not None and used_per_target.get(target, 0) >= limit:
                     continue
                 key = (profile.technology.lower(), username, password, path)
                 if key in seen:
                     continue
                 seen.add(key)
-                used_per_username[username] = used_per_username.get(username, 0) + 1
+                used_per_target[target] = used_per_target.get(target, 0) + 1
                 planned.append((profile, username, password, path))
         return planned
 

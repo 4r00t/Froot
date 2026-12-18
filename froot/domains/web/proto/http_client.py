@@ -125,8 +125,10 @@ class HttpClient:
             request_kwargs["proxies"] = proxies
 
         retryable = (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
+        idempotent = method.upper() in {"GET", "HEAD", "OPTIONS"}
+        max_attempts = self.max_retries + 1 if idempotent else 1
         last_exc: Optional[Exception] = None
-        for attempt in range(self.max_retries + 1):
+        for attempt in range(max_attempts):
             try:
                 resp = self._session.request(method, url, **request_kwargs)
                 return HttpResponse(
@@ -137,11 +139,11 @@ class HttpClient:
                 )
             except retryable as exc:
                 last_exc = exc
-                if attempt >= self.max_retries:
+                if attempt >= max_attempts - 1:
                     break
                 self.sleep(self.backoff_factor * (2 ** attempt))
         raise HttpError(
-            f"{method} {url} failed after {self.max_retries + 1} attempts: {last_exc}"
+            f"{method} {url} failed after {max_attempts} attempts: {last_exc}"
         ) from last_exc
 
     def close(self) -> None:
