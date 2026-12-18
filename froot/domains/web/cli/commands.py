@@ -39,13 +39,14 @@ def _make_leaf_command(module) -> click.Command:
     @click.option("--dry-run", is_flag=True, default=False, help="preview the action without executing it")
     @click.pass_context
     def _cmd(ctx, base_url, username, password, session_cookie, bearer_token, api_key, anonymous,
-              dry_run, **module_params):
+              insecure, proxy, dry_run, **module_params):
         state: CliState = ctx.obj
         engine = make_engine(state)
         try:
             auth = build_web_auth(
                 base_url=base_url, username=username, password=password, session_cookie=session_cookie,
                 bearer_token=bearer_token, api_key=api_key, anonymous=anonymous,
+                insecure=insecure, proxy=proxy,
             )
         except WebAuthError as exc:
             raise click.ClickException(str(exc))

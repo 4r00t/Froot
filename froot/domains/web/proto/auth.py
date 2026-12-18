@@ -34,6 +34,8 @@ class WebAuthContext:
     bearer_token: Optional[str] = None
     api_key: Optional[str] = None
     anonymous: bool = False
+    verify_tls: bool = True
+    proxy: Optional[str] = None
 
     @property
     def principal(self) -> str:
@@ -74,9 +76,14 @@ class WebAuthContext:
         bearer_token: Optional[str] = None,
         api_key: Optional[str] = None,
         anonymous: bool = False,
+        verify_tls: bool = True,
+        proxy: Optional[str] = None,
     ) -> "WebAuthContext":
         if anonymous:
-            return cls(base_url=base_url, anonymous=True)
+            return cls(
+                base_url=base_url, anonymous=True,
+                verify_tls=verify_tls, proxy=proxy,
+            )
         if not any([password, session_cookie, bearer_token, api_key]):
             raise WebAuthError(
                 "no credential material supplied: use --password, --cookie, --bearer-token, "
@@ -85,6 +92,7 @@ class WebAuthContext:
         return cls(
             base_url=base_url, username=username, password=password,
             session_cookie=session_cookie, bearer_token=bearer_token, api_key=api_key,
+            verify_tls=verify_tls, proxy=proxy,
         )
 
     def register_with_store(self, store: CredentialStore, source_module: str = "") -> None:
