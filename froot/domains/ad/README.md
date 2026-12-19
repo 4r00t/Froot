@@ -14,9 +14,11 @@ froot/domains/ad/
   proto/
     auth.py              AuthContext — NTLM/Kerberos/pass-the-hash/-key
     ldap_client.py        LdapClient
-    smb_client.py         SmbClient
+    smb_client.py         SmbClient (also backs the `froot smb` shell)
+    winrm_client.py        WinrmClient, on pywinrm (backs the `froot winrm` shell)
+    ftp_client.py           FtpClient, on stdlib ftplib (backs enum.ftp.shares and the `froot ftp` shell)
   modules/
-    enum/ldap_users.py, ldap_groups.py, ldap_computers.py, smb_shares.py
+    enum/ldap_users.py, ldap_groups.py, ldap_computers.py, smb_shares.py, ftp_shares.py
     access/set_password.py, add_group_member.py
   model/
     bh_acl.py              entrytype-aware ACE decoder (enum collect-bloodhound)
@@ -25,7 +27,15 @@ froot/domains/ad/
   cli/
     auth_flags.py          -u/-p/-H/--aes/-k/... click options
     commands.py            wires enum/access/.../ldap/adcs, registers via register(cli)
+    shells.py               `froot smb`/`froot winrm`/`froot ftp` interactive shells
 ```
+
+`froot smb`/`froot winrm`/`froot ftp` aren't Modules — there's no single
+finding to produce, just an open-ended REPL — so they're plain click
+commands in `cli/shells.py`, not under `modules/`. `winrm_client.py` refuses `-H`
+pass-the-hash outright (see its docstring): pywinrm's NTLM transport has no
+verified hash-injection hook, and there's no WinRM-capable host reachable
+from a dev box to test one against.
 
 recon (domain.py), enum.ldap.acl, and the `acl` utility group were removed:
 recon.domain only ever decorated the graph with a Domain node nothing else

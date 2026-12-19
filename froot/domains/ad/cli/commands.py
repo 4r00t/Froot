@@ -39,6 +39,7 @@ from froot.core.registry import default_registry
 from froot.domains.ad.cli.auth_flags import auth_options, build_auth
 from froot.domains.ad.proto.auth import AuthError
 from froot.domains.ad.proto.ldap_client import DEFAULT_ATTRIBUTES, LdapClient
+from froot.domains.ad.cli.shells import ftp_shell, smb_shell, winrm_shell
 
 MODULE_PACKAGE = "froot.domains.ad.modules"
 
@@ -274,3 +275,6 @@ def register(cli: click.Group) -> None:
 
     cli.add_command(ldap)
     cli.add_command(adcs)
+    cli.add_command(smb_shell)
+    cli.add_command(winrm_shell)
+    cli.add_command(ftp_shell)

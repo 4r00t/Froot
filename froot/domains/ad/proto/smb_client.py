@@ -96,3 +96,36 @@ class SmbClient:
         if not self._conn:
             raise SmbError("not connected — call connect() first")
         return f"{self._conn.getServerName()}\\{self.auth.username}"
+
+    # -- interactive shell operations (froot smb, evil-winrm-/smbclient-style) --
+    def get_file(self, share: str, remote_path: str, local_path: str) -> None:
+        if not self._conn:
+            raise SmbError("not connected — call connect() first")
+        with open(local_path, "wb") as fh:
+            self._conn.getFile(share, remote_path, fh.write)
+
+    def put_file(self, share: str, local_path: str, remote_path: str) -> None:
+        if not self._conn:
+            raise SmbError("not connected — call connect() first")
+        with open(local_path, "rb") as fh:
+            self._conn.putFile(share, remote_path, fh.read)
+
+    def mkdir(self, share: str, path: str) -> None:
+        if not self._conn:
+            raise SmbError("not connected — call connect() first")
+        self._conn.createDirectory(share, path)
+
+    def rmdir(self, share: str, path: str) -> None:
+        if not self._conn:
+            raise SmbError("not connected — call connect() first")
+        self._conn.deleteDirectory(share, path)
+
+    def delete(self, share: str, path: str) -> None:
+        if not self._conn:
+            raise SmbError("not connected — call connect() first")
+        self._conn.deleteFile(share, path)
+
+    def rename(self, share: str, old_path: str, new_path: str) -> None:
+        if not self._conn:
+            raise SmbError("not connected — call connect() first")
+        self._conn.rename(share, old_path, new_path)
