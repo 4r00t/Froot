@@ -16,8 +16,7 @@ froot/domains/ad/
     ldap_client.py        LdapClient
     smb_client.py         SmbClient
   modules/
-    recon/domain.py
-    enum/ldap_users.py, ldap_groups.py, ldap_computers.py, ldap_acl.py, smb_shares.py
+    enum/ldap_users.py, ldap_groups.py, ldap_computers.py, smb_shares.py
     access/set_password.py, add_group_member.py
   model/
     bh_acl.py              entrytype-aware ACE decoder (enum collect-bloodhound)
@@ -25,8 +24,16 @@ froot/domains/ad/
     bloodhound_export.py   BloodHound CE ingest-zip schema builder
   cli/
     auth_flags.py          -u/-p/-H/--aes/-k/... click options
-    commands.py            wires recon/enum/access/.../ldap/acl/adcs, registers via register(cli)
+    commands.py            wires enum/access/.../ldap/adcs, registers via register(cli)
 ```
+
+recon (domain.py), enum.ldap.acl, and the `acl` utility group were removed:
+recon.domain only ever decorated the graph with a Domain node nothing else
+required, and ACL-path analysis now lives in `enum collect-bloodhound` +
+BloodHound CE rather than the old local-graph `acl from/to` pair. cred,
+lateral, privesc, and dominance are reserved `Phase` values with no AD
+modules registered yet — add a module under `modules/<phase>/` and list the
+phase in `cli/commands.py`'s `MODULE_PHASES` to bring one back.
 
 `froot/model/graph.py` (Node/Edge/GraphStore/NodeKind/INTERESTING_RIGHTS)
 stays in core, not here — it's the shared attack-graph store both domains

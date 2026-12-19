@@ -6,7 +6,7 @@ surface without touching this file or each other. The grammar is:
 
     froot <ad-phase> <action> [targets] [flags]          # AD modules
     froot <ad-phase> all | -all | --all                  # AD "all" sweep
-    froot ldap|acl|adcs ...                               # AD utility groups
+    froot ldap|adcs ...                                   # AD utility groups
     froot web <phase> <action> [base_url] [flags]         # web modules
 
 Adding a module never touches this file: drop a Module subclass under
@@ -43,7 +43,7 @@ def cli(ctx, engagement_path, graph_db, audit_log, operator):
     """froot — modular penetration testing framework (AD + web).
 
     Grammar:  froot <group> <action> [targets] [flags]
-    AD groups:   recon enum access cred lateral privesc dominance | ldap acl adcs
+    AD groups:   enum access | ldap adcs
     Web groups:  web <phase> <action>
 
     Every network-touching command requires -e/--engagement pointing at an

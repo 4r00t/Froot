@@ -21,7 +21,7 @@ dependency, not the file count:
   to the other person.
 - **`froot/domains/ad/`** — yours. Auth, LDAP/SMB clients, every AD
   module, the BloodHound CE export pipeline, AD's CLI groups
-  (`recon`/`enum`/`access`/.../`ldap`/`acl`/`adcs`).
+  (`enum`/`access`/`ldap`/`adcs`).
 - **`froot/domains/web/`** — Yahya's. Its own auth type, its own HTTP
   client, its own modules, its own `froot web <phase> <action>` CLI
   surface. See `froot/domains/web/README.md`.
@@ -60,11 +60,16 @@ intentionally the one piece of domain data both of you write into. A
 an AD concept. That means a web module's finding (a leaked credential on
 an exposed admin panel, a config file disclosing a service account) can
 land on the exact same graph a `collect-bloodhound` run already populated,
-and `froot acl from/to --path` can trace an attack path that starts on the
-web side and ends in Domain Admin. If/when the web domain needs its own
-node-kind vocabulary, add `froot/domains/web/model/graph_kinds.py` the way
-AD keeps `NodeKind`/`INTERESTING_RIGHTS` — there's no need to touch
-`model/graph.py` for that.
+which is what would let a future query trace an attack path starting on
+the web side and ending in Domain Admin. There's no built-in command for
+that yet — `enum ldap.acl` and the `acl from/to` CLI pair that used to do
+this purely on the AD side were removed once ACL-path analysis moved to
+`collect-bloodhound` + BloodHound CE, and BloodHound CE only understands
+AD's own node/edge schema, not this shared graph. A cross-domain path
+query would need its own command reading straight off `GraphStore`. If/when
+the web domain needs its own node-kind vocabulary, add
+`froot/domains/web/model/graph_kinds.py` the way AD keeps `NodeKind`/
+`INTERESTING_RIGHTS` — there's no need to touch `model/graph.py` for that.
 
 ## Where this lives
 

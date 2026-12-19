@@ -10,8 +10,7 @@ from froot.model.graph import Edge, Node, NodeKind
 from froot.domains.ad.proto.ldap_client import LdapClient
 
 GROUP_FILTER = "(objectClass=group)"
-ATTRS = ["sAMAccountName", "distinguishedName", "objectSid", "member", "description", "info",
-         "adminCount", "whenCreated"]
+ATTRS = ["sAMAccountName", "distinguishedName", "objectSid", "member", "adminCount", "whenCreated"]
 
 
 class LdapGroupsModule(Module):
@@ -52,8 +51,7 @@ class LdapGroupsModule(Module):
                 edges.append(edge)
                 ctx.graph.upsert_edge(edge)
 
-            notes = " | ".join(str(v) for v in (r.attributes.get("description"), r.attributes.get("info")) if v)
-            summary = f"group: {sam} ({len(r.attributes.get('member') or [])} members)" + (f"  [{notes}]" if notes else "")
+            summary = f"group: {sam} ({len(r.attributes.get('member') or [])} members)"
             findings.append(Finding(summary=summary))
 
         return ModuleResult(findings=findings, graph_mutations=nodes + edges, raw=results)

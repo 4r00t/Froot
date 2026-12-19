@@ -1,8 +1,18 @@
 """AD domain CLI wiring: everything that used to be hand-written directly
 into `froot/cli/main.py` before the AD/web split. Owns the AD attack-phase
-groups (recon/enum/access/cred/lateral/privesc/dominance), the
-`collect-bloodhound` one-shot export, and the `ldap`/`acl`/`adcs` utility
-groups.
+groups (enum/access), the `collect-bloodhound` one-shot export, and the
+`ldap`/`adcs` utility groups.
+
+recon, cred, lateral, privesc, dominance, enum.ldap.acl and the `acl`
+utility group were removed (not implemented, just unregistered) once real
+AD usage showed they weren't earning their place: recon.domain only ever
+decorated the graph with a Domain node nothing else required; enum.ldap.acl
+was the only writer of ACL edges into the local graph and `acl from/to` its
+only reader, so once ACL-path analysis moved to `collect-bloodhound` +
+BloodHound CE, both sides of that pair were dead weight; cred/lateral/
+privesc/dominance never had a single AD module registered under them. Re-add
+a phase to MODULE_PHASES (and write real modules for it) whenever there's
+something to run there.
 
 `register(cli)` is the single entry point the composition root
 (`froot/cli/main.py`) calls — nothing outside this package reaches into
@@ -29,14 +39,10 @@ from froot.core.registry import default_registry
 from froot.domains.ad.cli.auth_flags import auth_options, build_auth
 from froot.domains.ad.proto.auth import AuthError
 from froot.domains.ad.proto.ldap_client import DEFAULT_ATTRIBUTES, LdapClient
-from froot.model.graph import INTERESTING_RIGHTS
 
 MODULE_PACKAGE = "froot.domains.ad.modules"
 
-MODULE_PHASES = [
-    Phase.RECON, Phase.ENUM, Phase.ACCESS, Phase.CREDACCESS,
-    Phase.LATERAL, Phase.PRIVESC, Phase.DOMINANCE,
-]
+MODULE_PHASES = [Phase.ENUM, Phase.ACCESS]
 
 
 # ---------------------------------------------------------------------------
@@ -164,8 +170,7 @@ def _enum_collect_bloodhound(ctx, target, output, username, password, ask_pass, 
 
 
 # ---------------------------------------------------------------------------
-# Utility groups: ldap (custom queries, §5.4), acl (rights queries, §5.6),
-# adcs (vuln discovery, §5.5).
+# Utility groups: ldap (custom queries, §5.4), adcs (vuln discovery, §5.5).
 # ---------------------------------------------------------------------------
 
 @click.group(cls=AliasGroup, context_settings=CONTEXT_SETTINGS)
@@ -219,74 +224,6 @@ def ldap_query(ctx, target, ldap_filter, attributes, base, ldap_scope, fmt,
 
 
 @click.group(cls=AliasGroup, context_settings=CONTEXT_SETTINGS)
-def acl():
-    """Rights queries over the collected ACL graph (DESIGN.md §5.6)."""
-
-
-@acl.command("from")
-@click.argument("principal")
-@click.option("--to", "to_target", default=None, help="restrict to rights over this specific target")
-@click.option("--rights", default="all", help="'all' or 'interesting' (GenericAll/WriteDacl/...)")
-@click.option("--path", "do_path", is_flag=True, default=False, help="shortest attack path instead of direct edges")
-@click.pass_context
-def acl_from(ctx, principal, to_target, rights, do_path):
-    """froot acl from PRINCIPAL [--to TARGET] — rights PRINCIPAL holds over TARGET (or everything)."""
-    state: CliState = ctx.obj
-    node = state.graph.find_node_by_name(principal)
-    if not node:
-        raise click.ClickException(f"no graph node named '{principal}' — run enum first to populate the graph")
-
-    right_filter = INTERESTING_RIGHTS if rights == "interesting" else None
-
-    if do_path:
-        if not to_target:
-            raise click.ClickException("--path requires --to <target>")
-        target_node = state.graph.find_node_by_name(to_target)
-        if not target_node:
-            raise click.ClickException(f"no graph node named '{to_target}'")
-        path = state.graph.shortest_path(node.id, target_node.id)
-        if path is None:
-            click.echo(f"no path found from {principal} to {to_target}")
-            return
-        for edge in path:
-            src = state.graph.get_node(edge.source)
-            dst = state.graph.get_node(edge.target)
-            click.echo(f"{(src.name if src else edge.source)} --[{edge.kind}]--> {(dst.name if dst else edge.target)}")
-        return
-
-    target_node = state.graph.find_node_by_name(to_target) if to_target else None
-    edges = state.graph.edges_from(node.id, rights=right_filter)
-    if target_node:
-        edges = [e for e in edges if e.target == target_node.id]
-    if not edges:
-        click.echo(f"no matching ACEs from '{principal}'")
-        return
-    for edge in edges:
-        dst = state.graph.get_node(edge.target)
-        click.echo(f"{principal} --[{edge.kind}]--> {(dst.name if dst else edge.target)}")
-
-
-@acl.command("to")
-@click.argument("target")
-@click.option("--rights", default="all", help="'all' or 'interesting'")
-@click.pass_context
-def acl_to(ctx, target, rights):
-    """froot acl to TARGET — every principal with rights over TARGET."""
-    state: CliState = ctx.obj
-    node = state.graph.find_node_by_name(target)
-    if not node:
-        raise click.ClickException(f"no graph node named '{target}' — run enum first to populate the graph")
-    right_filter = INTERESTING_RIGHTS if rights == "interesting" else None
-    edges = state.graph.edges_to(node.id, rights=right_filter)
-    if not edges:
-        click.echo(f"no matching ACEs onto '{target}'")
-        return
-    for edge in edges:
-        src = state.graph.get_node(edge.source)
-        click.echo(f"{(src.name if src else edge.source)} --[{edge.kind}]--> {target}")
-
-
-@click.group(cls=AliasGroup, context_settings=CONTEXT_SETTINGS)
 def adcs():
     """AD CS enumeration & vulnerability identification (DESIGN.md §5.5).
 
@@ -336,5 +273,4 @@ def register(cli: click.Group) -> None:
         cli.add_command(group)
 
     cli.add_command(ldap)
-    cli.add_command(acl)
     cli.add_command(adcs)

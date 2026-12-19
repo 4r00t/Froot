@@ -1,10 +1,10 @@
 """CLI-level coverage for the AD domain's command wiring
 (froot/domains/ad/cli/commands.py) — the phase-group leaf/`all` commands
-and the `ldap`/`acl`/`adcs` utility groups never had a CliRunner test
-before this (only `enum collect-bloodhound` did, in
-test_collect_bloodhound_cli.py), including through the AD/web domain
-split: this proves `register(cli)` actually wires real registered modules
-into real, runnable commands end-to-end.
+and the `ldap`/`adcs` utility groups never had a CliRunner test before this
+(only `enum collect-bloodhound` did, in test_collect_bloodhound_cli.py),
+including through the AD/web domain split: this proves `register(cli)`
+actually wires real registered modules into real, runnable commands
+end-to-end.
 """
 from __future__ import annotations
 
@@ -84,21 +84,28 @@ def test_leaf_command_on_out_of_scope_target_is_refused_not_executed(tmp_path, m
 
 
 def test_all_command_runs_every_read_only_module_in_the_phase(tmp_path, monkeypatch):
-    """froot recon all — only recon.domain is registered in Phase.RECON, so
-    this is the simplest phase to exercise run_group_all() through the real
-    CLI without mocking five different clients at once."""
+    """froot enum all with only enum.ldap.users registered reachable (its
+    LdapClient mocked) still runs end-to-end through the real CLI —
+    run_group_all()'s own eligibility logic has dedicated coverage in
+    tests/test_engine.py; this just proves the CLI wiring invokes it."""
     monkeypatch.chdir(tmp_path)
     eng_path = _engagement_file(tmp_path)
 
-    rootdse = {"defaultNamingContext": ["DC=lab,DC=local"]}
-    with patch("froot.domains.ad.modules.recon.domain.LdapClient") as mock_cls:
-        mock_cls.return_value.connect.return_value.rootdse.return_value = rootdse
+    results = [LdapSearchResult(dn="CN=victim,DC=lab,DC=local", attributes={"sAMAccountName": "victim"})]
+    with patch("froot.domains.ad.modules.enum.ldap_users.LdapClient") as users_cls, \
+         patch("froot.domains.ad.modules.enum.ldap_groups.LdapClient") as groups_cls, \
+         patch("froot.domains.ad.modules.enum.ldap_computers.LdapClient") as computers_cls, \
+         patch("froot.domains.ad.modules.enum.smb_shares.SmbClient") as smb_cls:
+        users_cls.return_value.connect.return_value.search.return_value = results
+        groups_cls.return_value.connect.return_value.search.return_value = []
+        computers_cls.return_value.connect.return_value.search.return_value = []
+        smb_cls.return_value.connect.return_value.list_shares.return_value = []
         result = CliRunner().invoke(cli, [
-            "-e", str(eng_path), "recon", "all", DC, "-d", "lab.local", "-u", "op", "-p", "x",
+            "-e", str(eng_path), "enum", "all", DC, "-d", "lab.local", "-u", "op", "-p", "x",
         ])
 
     assert result.exit_code == 0, result.output
-    assert "recon.domain" in result.output
+    assert "enum.ldap.users" in result.output
 
 
 def test_ldap_query_utility_command_runs_a_raw_filter(tmp_path, monkeypatch):
@@ -115,49 +122,6 @@ def test_ldap_query_utility_command_runs_a_raw_filter(tmp_path, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert "victim" in result.output
-
-
-def test_acl_from_and_to_query_the_populated_graph(tmp_path, monkeypatch):
-    """froot acl from/to read straight off state.graph — no network client
-    involved, so this seeds the graph db file directly rather than mocking
-    LDAP, then runs the CLI against that same file."""
-    monkeypatch.chdir(tmp_path)
-    eng_path = _engagement_file(tmp_path)
-
-    from froot.model.graph import Edge, Node, NodeKind
-    graph_db = tmp_path / ".froot"
-    graph_db.mkdir()
-    graph = GraphStore(str(graph_db / "graph.db"))
-    graph.upsert_node(Node(id="S-1-1", kind=NodeKind.USER, name="ragnar"))
-    graph.upsert_node(Node(id="S-1-2", kind=NodeKind.USER, name="victim"))
-    graph.upsert_edge(Edge(source="S-1-1", target="S-1-2", kind="GenericAll"))
-
-    from_result = CliRunner().invoke(cli, ["-e", str(eng_path), "acl", "from", "ragnar"])
-    assert from_result.exit_code == 0, from_result.output
-    assert "GenericAll" in from_result.output
-    assert "victim" in from_result.output
-
-    to_result = CliRunner().invoke(cli, ["-e", str(eng_path), "acl", "to", "victim"])
-    assert to_result.exit_code == 0, to_result.output
-    assert "ragnar" in to_result.output
-
-
-def test_acl_from_path_reports_no_path_found_when_disconnected(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    eng_path = _engagement_file(tmp_path)
-
-    from froot.model.graph import Node, NodeKind
-    graph_db = tmp_path / ".froot"
-    graph_db.mkdir()
-    graph = GraphStore(str(graph_db / "graph.db"))
-    graph.upsert_node(Node(id="S-1-1", kind=NodeKind.USER, name="ragnar"))
-    graph.upsert_node(Node(id="S-1-2", kind=NodeKind.USER, name="victim"))
-
-    result = CliRunner().invoke(
-        cli, ["-e", str(eng_path), "acl", "from", "ragnar", "--to", "victim", "--path"]
-    )
-    assert result.exit_code == 0, result.output
-    assert "no path found" in result.output
 
 
 def test_adcs_find_requires_in_scope_target(tmp_path, monkeypatch):
