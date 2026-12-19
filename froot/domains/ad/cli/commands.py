@@ -316,9 +316,19 @@ def adcs_find(ctx, target, vulnerable, esc, username, password, ask_pass, nt_has
 
 def register(cli: click.Group) -> None:
     """Attach every AD command/group to the root `cli`. Called once from
-    `froot/cli/main.py`. Assumes `default_registry.discover(MODULE_PACKAGE)`
-    has already run (the composition root does this once, for every
-    domain, before calling any domain's `register()`)."""
+    `froot/cli/main.py`, at import time.
+
+    `discover()` runs here, not only inside `cli/common.py::build_state()`,
+    because the phase-group leaf commands (`_make_leaf_command`) are built
+    right now, at import time, from whatever is in the registry at this
+    exact moment — unlike `all` (which calls `engine.run_group_all()` at
+    *invocation* time, so it only ever needs the registry populated by the
+    time the command actually runs). `build_state()`'s own discover() call
+    is what the web domain's web module leaf commands rely on identically;
+    re-running discover() here is a cheap, idempotent no-op by the time
+    that happens (importlib caches modules, so the module files' own
+    `default_registry.register(...)` calls only ever execute once)."""
+    default_registry.discover(MODULE_PACKAGE)
     for phase in MODULE_PHASES:
         group = _build_phase_group(phase)
         if phase is Phase.ENUM:

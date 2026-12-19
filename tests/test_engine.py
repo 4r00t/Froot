@@ -100,6 +100,84 @@ def test_declining_confirmation_refuses_all_in_scope_targets_without_running(tmp
     assert all(o.error for o in outcomes)
 
 
+class _ReadOnlyModule(Module):
+    """Minimal READ_ONLY module for run_group_all() tests — records every
+    target it actually ran against."""
+
+    id = "enum.dummy.readonly"
+    phase = Phase.ENUM
+    impact = Impact.READ_ONLY
+
+    def __init__(self):
+        super().__init__()
+        self.run_targets: list[str] = []
+
+    def run(self, ctx: ModuleContext) -> ModuleResult:
+        self.run_targets.append(ctx.require_target())
+        return ModuleResult(findings=[Finding(summary="ok")])
+
+
+class _NeedsCapModule(Module):
+    id = "enum.dummy.needscap"
+    phase = Phase.ENUM
+    impact = Impact.READ_ONLY
+    requires = ("SOME_CAP",)
+
+    def run(self, ctx: ModuleContext) -> ModuleResult:
+        return ModuleResult(findings=[Finding(summary="ok")])
+
+
+class _StateChangingModule(Module):
+    """STATE_CHANGING modules are never eligible for `all` — run_group_all()
+    must skip them even if they're registered in the same phase."""
+
+    id = "enum.dummy.statechanging"
+    phase = Phase.ENUM
+    impact = Impact.STATE_CHANGING
+
+    def run(self, ctx: ModuleContext) -> ModuleResult:
+        return ModuleResult()
+
+    def dry_run(self, ctx: ModuleContext) -> ModuleResult:
+        return ModuleResult(findings=[Finding(summary="would do it")])
+
+
+def test_run_group_all_runs_every_read_only_module_whose_requirements_are_met(tmp_path):
+    engine = _engine(tmp_path)
+    readonly = _ReadOnlyModule()
+    needs_cap = _NeedsCapModule()
+    state_changing = _StateChangingModule()
+    for m in (readonly, needs_cap, state_changing):
+        engine.registry.register(m)
+
+    results = engine.run_group_all(
+        Phase.ENUM, targets=["in-scope.lab.local"], params={}, auth=_auth(),
+        available_capabilities=["SOME_CAP"],
+    )
+
+    assert set(results.keys()) == {"enum.dummy.readonly", "enum.dummy.needscap"}
+    assert readonly.run_targets == ["in-scope.lab.local"]
+    assert all(not o.error for o in results["enum.dummy.readonly"])
+
+
+def test_run_group_all_excludes_modules_whose_requirements_are_unmet(tmp_path):
+    engine = _engine(tmp_path)
+    engine.registry.register(_ReadOnlyModule())
+    engine.registry.register(_NeedsCapModule())
+
+    results = engine.run_group_all(
+        Phase.ENUM, targets=["in-scope.lab.local"], params={}, auth=_auth(),
+        available_capabilities=[],  # SOME_CAP not available
+    )
+
+    assert set(results.keys()) == {"enum.dummy.readonly"}
+
+
+def test_run_group_all_with_no_eligible_modules_returns_empty_dict(tmp_path):
+    engine = _engine(tmp_path)
+    assert engine.run_group_all(Phase.ENUM, targets=["in-scope.lab.local"], params={}, auth=_auth()) == {}
+
+
 def test_all_out_of_scope_short_circuits_before_confirm_is_even_asked(tmp_path):
     engine = _engine(tmp_path)
     module = _RecordingDestructiveModule()
