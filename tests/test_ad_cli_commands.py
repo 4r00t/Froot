@@ -59,7 +59,7 @@ def test_leaf_command_for_a_real_registered_module_runs_end_to_end(tmp_path, mon
     with patch("froot.domains.ad.modules.enum.ldap_users.LdapClient") as mock_cls:
         mock_cls.return_value.connect.return_value.search.return_value = results
         result = CliRunner().invoke(cli, [
-            "-e", str(eng_path), "enum", "ldap-users", DC, "-d", "lab.local", "-u", "op", "-p", "x",
+            "-e", str(eng_path), "enum", "ldap-users", "-i", DC, "-d", "lab.local", "-u", "op", "-p", "x",
         ])
 
     assert result.exit_code == 0, result.output
@@ -75,7 +75,7 @@ def test_leaf_command_on_out_of_scope_target_is_refused_not_executed(tmp_path, m
 
     with patch("froot.domains.ad.modules.enum.ldap_users.LdapClient") as mock_cls:
         result = CliRunner().invoke(cli, [
-            "-e", str(eng_path), "enum", "ldap-users", "not-in-scope.evil.com",
+            "-e", str(eng_path), "enum", "ldap-users", "-i", "not-in-scope.evil.com",
             "-d", "lab.local", "-u", "op", "-p", "x",
         ])
 
@@ -101,7 +101,7 @@ def test_all_command_runs_every_read_only_module_in_the_phase(tmp_path, monkeypa
         computers_cls.return_value.connect.return_value.search.return_value = []
         smb_cls.return_value.connect.return_value.list_shares.return_value = []
         result = CliRunner().invoke(cli, [
-            "-e", str(eng_path), "enum", "all", DC, "-d", "lab.local", "-u", "op", "-p", "x",
+            "-e", str(eng_path), "enum", "all", "-i", DC, "-d", "lab.local", "-u", "op", "-p", "x",
         ])
 
     assert result.exit_code == 0, result.output
@@ -116,7 +116,7 @@ def test_ldap_query_utility_command_runs_a_raw_filter(tmp_path, monkeypatch):
     with patch("froot.domains.ad.cli.commands.LdapClient") as mock_cls:
         mock_cls.return_value.connect.return_value.search.return_value = results
         result = CliRunner().invoke(cli, [
-            "-e", str(eng_path), "ldap", "query", DC, "--filter", "(objectClass=user)",
+            "-e", str(eng_path), "ldap", "query", "-i", DC, "--filter", "(objectClass=user)",
             "-d", "lab.local", "-u", "op", "-p", "x",
         ])
 
@@ -129,12 +129,12 @@ def test_adcs_find_requires_in_scope_target(tmp_path, monkeypatch):
     eng_path = _engagement_file(tmp_path)
 
     ok = CliRunner().invoke(cli, [
-        "-e", str(eng_path), "adcs", "find", DC, "-d", "lab.local", "-u", "op", "-p", "x",
+        "-e", str(eng_path), "adcs", "find", "-i", DC, "-d", "lab.local", "-u", "op", "-p", "x",
     ])
     assert ok.exit_code == 0, ok.output
     assert "not yet implemented" in ok.output
 
     refused = CliRunner().invoke(cli, [
-        "-e", str(eng_path), "adcs", "find", "not-in-scope.evil.com", "-d", "lab.local", "-u", "op", "-p", "x",
+        "-e", str(eng_path), "adcs", "find", "-i", "not-in-scope.evil.com", "-d", "lab.local", "-u", "op", "-p", "x",
     ])
     assert refused.exit_code != 0

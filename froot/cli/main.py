@@ -4,11 +4,12 @@ This file wires the root `froot` command group and nothing else — it is
 deliberately thin so the AD and web domains can each own their own CLI
 surface without touching this file or each other. The grammar is:
 
-    froot <ad-phase> <action> [targets] [flags]          # AD modules
-    froot <ad-phase> all | -all | --all                  # AD "all" sweep
-    froot ldap|adcs ...                                   # AD utility groups
-    froot smb|winrm|ftp <target> [flags]                  # interactive shells
-    froot web <phase> <action> [base_url] [flags]         # web modules
+    froot <ad-phase> <action> -i IP|--hostname NAME [flags]   # AD modules
+    froot <ad-phase> all | -all | --all  -i IP|--hostname NAME # AD "all" sweep
+    froot ldap|adcs ...                                         # AD utility groups
+    froot client smb|ftp|rpcclient|mssql -i IP|--hostname NAME [flags] # protocol-client shells
+    froot winrm -i IP|--hostname NAME [flags]                   # remote-exec shell
+    froot web <phase> <action> [base_url] [flags]               # web modules
 
 Adding a module never touches this file: drop a Module subclass under
 froot/domains/ad/modules/<phase>/ or froot/domains/web/modules/<phase>/
@@ -36,24 +37,25 @@ from froot.cli.common import AliasGroup, CONTEXT_SETTINGS, build_state
 @click.option("-e", "--engagement", "engagement_path", default=None, envvar="FROOT_ENGAGEMENT",
               help="path to the engagement scope config (required for any network action). "
                    "Can also be set once via `export FROOT_ENGAGEMENT=<path>` instead of passing -e every time.")
-@click.option("--graph-db", default=".froot/graph.db", help="path to the graph store database")
-@click.option("--audit-log", default=".froot/audit.jsonl", help="path to the audit log (JSONL)")
-@click.option("--operator", default=None, help="operator name for audit records (default: $USER)")
 @click.pass_context
-def cli(ctx, engagement_path, graph_db, audit_log, operator):
+def cli(ctx, engagement_path):
     """froot — modular penetration testing framework (AD + web).
 
-    Grammar:  froot <group> <action> [targets] [flags]
-    AD groups:   enum access | ldap adcs | smb winrm ftp (interactive shells)
+    Grammar:  froot <group> <action> -i IP|--hostname NAME [flags]
+    AD groups:   enum rpc kerberos | ldap adcs | client (smb/ftp/rpcclient/mssql) | winrm
     Web groups:  web <phase> <action>
 
     Every network-touching command requires -e/--engagement pointing at an
     engagement scope config (see config/engagement.example.yaml).
     """
+    # --graph-db/--audit-log/--operator were removed as CLI options (never
+    # worth the surface — nobody wanted anything but the defaults); they
+    # still exist as build_state() params, just always called with the
+    # fixed defaults here.
     Path(".froot").mkdir(exist_ok=True)
     try:
         ctx.obj = build_state(
-            engagement_path, graph_db, audit_log, operator or os.environ.get("USER", "unknown"),
+            engagement_path, ".froot/graph.db", ".froot/audit.jsonl", os.environ.get("USER", "unknown"),
             discover_packages=(ad_cli.MODULE_PACKAGE, web_cli.MODULE_PACKAGE),
         )
     except Exception as exc:  # config parse errors etc.

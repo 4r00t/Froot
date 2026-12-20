@@ -87,7 +87,7 @@ def test_ftp_shares_leaf_command_runs_end_to_end(tmp_path, monkeypatch):
         instance.list_dir.return_value = [FtpEntry(name="readme.txt", is_dir=False)]
 
         result = CliRunner().invoke(cli, [
-            "-e", str(eng_path), "enum", "ftp-shares", DC, "--no-pass",
+            "-e", str(eng_path), "enum", "ftp-shares", "-i", DC, "--no-pass",
         ])
 
     assert result.exit_code == 0, result.output

@@ -58,7 +58,7 @@ def test_collect_bloodhound_writes_zip_without_touching_graph_db(tmp_path, monke
         runner = CliRunner()
         result = runner.invoke(cli, [
             "-e", str(eng_path), "enum", "collect-bloodhound",
-            "dc01.lab.local", str(output_zip), "-d", "lab.local", "-u", "op", "-p", "x",
+            "--zip", str(output_zip), "-i", "dc01.lab.local", "-d", "lab.local", "-u", "op", "-p", "x",
         ])
 
     assert result.exit_code == 0, result.output

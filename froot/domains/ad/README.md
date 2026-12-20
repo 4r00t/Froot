@@ -14,36 +14,75 @@ froot/domains/ad/
   proto/
     auth.py              AuthContext — NTLM/Kerberos/pass-the-hash/-key
     ldap_client.py        LdapClient
-    smb_client.py         SmbClient (also backs the `froot smb` shell)
+    smb_client.py         SmbClient (also backs the `froot client smb` shell)
     winrm_client.py        WinrmClient, on pywinrm (backs the `froot winrm` shell)
-    ftp_client.py           FtpClient, on stdlib ftplib (backs enum.ftp.shares and the `froot ftp` shell)
+    ftp_client.py           FtpClient, on stdlib ftplib (backs enum.ftp.shares and the `froot client ftp` shell)
+    rpc_client.py           RpcClient, real SAMR/LSARPC/SRVSVC over DCE/RPC (backs the `froot client rpcclient` shell)
+    kerberos_client.py      AS-REQ/TGS-REQ primitives on impacket.krb5 (backs modules/kerberos/*)
+    mssql_client.py          MssqlClient, on impacket.tds (login only — backs the `froot client mssql` shell)
   modules/
-    enum/ldap_users.py, ldap_groups.py, ldap_computers.py, smb_shares.py, ftp_shares.py
-    access/set_password.py, add_group_member.py
+    enum/ldap_users.py, ldap_groups.py, ldap_computers.py, smb_shares.py, ftp_shares.py, lookup_sid.py
+    rpc/set_password.py, add_group_member.py
+    kerberos/as_reproasting.py, kerberoasting.py, password_spray.py
   model/
     bh_acl.py              entrytype-aware ACE decoder (enum collect-bloodhound)
     bloodhound_collect.py  one-sweep LDAP collector
     bloodhound_export.py   BloodHound CE ingest-zip schema builder
   cli/
     auth_flags.py          -u/-p/-H/--aes/-k/... click options
-    commands.py            wires enum/access/.../ldap/adcs, registers via register(cli)
-    shells.py               `froot smb`/`froot winrm`/`froot ftp` interactive shells
+    commands.py            wires enum/rpc/.../ldap/adcs, registers via register(cli)
+    shells.py               `froot client` group (smb/ftp/rpcclient) + top-level `froot winrm`
 ```
 
-`froot smb`/`froot winrm`/`froot ftp` aren't Modules — there's no single
-finding to produce, just an open-ended REPL — so they're plain click
-commands in `cli/shells.py`, not under `modules/`. `winrm_client.py` refuses `-H`
-pass-the-hash outright (see its docstring): pywinrm's NTLM transport has no
-verified hash-injection hook, and there's no WinRM-capable host reachable
-from a dev box to test one against.
+Every AD command takes its target via `-i/--ip <addr>` or `--hostname <name>`
+(`froot/cli/common.py::target_option`/`resolve_target`) — never a bare
+positional argument, and never both at once. `-H` stays reserved for
+`-H/--hash` (pass-the-hash, `auth_flags.py`), which is why the hostname
+flag has no short form. This also dropped multi-target sweeps in one
+invocation (`froot enum ldap-users ip1 ip2` no longer works) — one
+target per invocation now, matching how the `client`/`winrm` shells
+already worked.
+
+`froot client smb`/`ftp`/`rpcclient`/`mssql` and `froot winrm` aren't
+Modules — there's no single finding to produce, just an open-ended REPL —
+so they're plain click commands in `cli/shells.py`, not under `modules/`.
+smb/ftp/rpcclient/mssql are grouped under one `client` command
+(`shells.py::client_group`) since they're all "connect and drive a REPL"
+protocol clients in the same genre as the real
+smbclient/ftp/rpcclient/mssqlclient binaries; `winrm` stayed top-level
+since it's a remote-exec shell, a different category. `mssql` is the one
+client that doesn't get its own hand-rolled REPL: `mssql_client.py` only
+owns the AuthContext→TDS-login translation, then hands the live connection
+straight to Impacket's own `examples.mssqlshell.SQLSHELL` — already a
+large, tested `cmd.Cmd` (enum_logins/xp_cmdshell/use_link/impersonation/
+upload/download/...) that `mssqlclient.py` itself just drives the same way.
+`winrm_client.py` refuses `-H` pass-the-hash outright (see its docstring):
+pywinrm's NTLM transport has no verified hash-injection hook, and there's no
+WinRM-capable host reachable from a dev box to test one against.
+
+The `rpc` CLI group (`froot rpc set-password`/`add-member`) is still built
+from the shared core `Phase.ACCESS` enum — only its displayed name changed
+(see `cli/commands.py`'s `PHASE_GROUP_NAMES`), since that enum is shared
+with the web domain and isn't AD's to rename. Don't confuse it with
+`froot client rpcclient`: that's a different, unrelated command — an
+interactive shell over real DCE/RPC (SAMR/LSARPC/SRVSVC), not an ACL-abuse
+module.
 
 recon (domain.py), enum.ldap.acl, and the `acl` utility group were removed:
 recon.domain only ever decorated the graph with a Domain node nothing else
 required, and ACL-path analysis now lives in `enum collect-bloodhound` +
-BloodHound CE rather than the old local-graph `acl from/to` pair. cred,
-lateral, privesc, and dominance are reserved `Phase` values with no AD
-modules registered yet — add a module under `modules/<phase>/` and list the
-phase in `cli/commands.py`'s `MODULE_PHASES` to bring one back.
+BloodHound CE rather than the old local-graph `acl from/to` pair. lateral
+and privesc are still reserved `Phase` values with no AD modules
+registered yet — add a module under `modules/<phase>/` and list the phase
+in `cli/commands.py`'s `MODULE_PHASES` to bring one back. `cred`
+(`Phase.CREDACCESS`) got its first modules — `kerberos.as-reproasting`,
+`kerberos.kerberoasting`, `kerberos.password-spray` — all raw Kerberos
+AS-REQ techniques, displayed as the `froot kerberos` group (not
+"roasting": that stopped fitting once password-spray, which produces no
+crackable ticket, joined the two roast modules — see `PHASE_GROUP_NAMES`).
+`enum.lookup-sid` (brute-forces RIDs over LSAT, mirrors Impacket's
+lookupsid.py) uses `RpcClient.account_domain_sid()`/`lookup_sids()`
+(proto/rpc_client.py) the same way the `rpcclient` shell does.
 
 `froot/model/graph.py` (Node/Edge/GraphStore/NodeKind/INTERESTING_RIGHTS)
 stays in core, not here — it's the shared attack-graph store both domains

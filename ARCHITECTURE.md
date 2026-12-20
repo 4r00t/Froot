@@ -26,9 +26,13 @@ dependency, not the file count:
   web-specific. This is the only code both of you should expect to touch,
   and changes here affect both domains, so they're worth a quick heads-up
   to the other person.
-- **`froot/domains/ad/`** — yours. Auth, LDAP/SMB clients, every AD
-  module, the BloodHound CE export pipeline, AD's CLI groups
-  (`enum`/`access`/`ldap`/`adcs`/`smb`/`winrm`/`ftp`).
+- **`froot/domains/ad/`** — yours. Auth, LDAP/SMB/RPC/Kerberos clients,
+  every AD module, the BloodHound CE export pipeline, AD's CLI groups
+  (`enum`/`rpc`/`kerberos`/`ldap`/`adcs`) plus the `client` group
+  (`smb`/`ftp`/`rpcclient`/`mssql`) and top-level `winrm` interactive shells.
+  (`rpc`/`kerberos` are display names only — still built from the shared
+  core `Phase.ACCESS`/`Phase.CREDACCESS` enums, see
+  `domains/ad/README.md`.)
 - **`froot/domains/web/`** — YahyaZaghloul's
   (<yahyzaghloul36@gmail.com>), responsible for the web domain. Its own
   auth type, its own HTTP client, its own modules, its own

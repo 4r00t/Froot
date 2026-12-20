@@ -113,7 +113,31 @@ class Engine:
 
         needs_confirmation = self.scope.requires_confirmation(module.impact.value)
         if needs_confirmation and not dry_run:
-            self._dry_run_all(module, in_scope_targets, params, auth)  # shown to the operator via confirm()
+            # A target whose dry_run() preview itself raises (e.g. a
+            # module's own _resolve_dn()/_resolve() validating its
+            # --principal/--group/--member params) used to crash the whole
+            # command with a raw traceback instead of the same clean
+            # "[x] module @ target: <message>" every other failure gets —
+            # this was never wrapped in the main loop's try/except below
+            # because it runs before that loop. Found live testing
+            # access.set-password with an unresolvable --principal.
+            previewed_targets = []
+            for t in in_scope_targets:
+                try:
+                    self._dry_run_one(module, t, params, auth)
+                except Exception as exc:  # noqa: BLE001 - surfaced to operator, not swallowed
+                    self.audit.record(
+                        operator=self.operator, engagement_id=self.engagement_id, module_id=module.id,
+                        attack_ids=module.attack_ids, target=t, params=params, scope_verdict="allowed",
+                        impact=module.impact.value, result=f"error:{exc}", correlation_id=str(uuid.uuid4()),
+                    )
+                    outcomes.append(RunOutcome(module.id, t, None, error=str(exc)))
+                else:
+                    previewed_targets.append(t)
+            in_scope_targets = previewed_targets
+            if not in_scope_targets:
+                return outcomes
+
             approved = confirm(module, in_scope_targets) if confirm else False
             if not approved:
                 for t in in_scope_targets:
@@ -182,17 +206,17 @@ class Engine:
 
         return outcomes
 
-    def _dry_run_all(self, module: Module, targets: list[str], params: dict, auth: AuthLike) -> list[ModuleResult]:
-        """Build dry_run() previews for already scope-checked targets only —
-        callers must filter targets through ScopeGuard before calling this."""
-        previews = []
-        for target in targets:
-            ctx = ModuleContext(
-                targets=[target], params=params, auth=auth, store=self.store, graph=self.graph,
-                audit=self.audit, scope=self.scope, engagement_id=self.engagement_id, operator=self.operator,
-            )
-            previews.append(module.dry_run(ctx))
-        return previews
+    def _dry_run_one(self, module: Module, target: str, params: dict, auth: AuthLike) -> ModuleResult:
+        """Build one dry_run() preview for an already scope-checked target —
+        callers must filter targets through ScopeGuard before calling this.
+        Deliberately not wrapped in try/except here: `run()`'s caller does
+        that per-target so a bad preview becomes a normal error outcome
+        instead of aborting every other target's confirmation."""
+        ctx = ModuleContext(
+            targets=[target], params=params, auth=auth, store=self.store, graph=self.graph,
+            audit=self.audit, scope=self.scope, engagement_id=self.engagement_id, operator=self.operator,
+        )
+        return module.dry_run(ctx)
 
     def run_group_all(
         self,

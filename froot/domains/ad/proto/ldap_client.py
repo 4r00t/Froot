@@ -173,6 +173,20 @@ class LdapClient:
             for entry in self._conn.entries
         ]
 
+    def resolve_dn(self, sam_account_name: str) -> str:
+        """Resolve a plain sAMAccountName to its distinguishedName with a
+        live LDAP search, done fresh on every call — not read from the
+        local graph db, so --principal/--group/--member work immediately
+        without first running `enum ldap-users`/`enum all` to populate it."""
+        if not self._conn:
+            raise LdapError("not connected — call connect() first")
+        results = self.search(f"(sAMAccountName={sam_account_name})", attributes=["distinguishedName"])
+        if not results:
+            raise LdapError(f"no object found with sAMAccountName='{sam_account_name}'")
+        if len(results) > 1:
+            raise LdapError(f"ambiguous sAMAccountName='{sam_account_name}' matched {len(results)} objects")
+        return results[0].dn
+
     # -- ACL abuse (DESIGN.md §5.6 "ACL abuse", mirrors `net rpc password` /
     # PowerView Set-DomainUserPassword / Add-DomainGroupMember) ------------
     def set_password(self, user_dn: str, new_password: str) -> None:

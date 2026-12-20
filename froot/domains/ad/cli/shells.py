@@ -1,10 +1,25 @@
-"""Interactive remote shells: `froot smb` (smbclient-style), `froot winrm`
-(evil-winrm-style), and `froot ftp` (plain ftp(1)-style). Unlike the rest of
-the AD CLI, these aren't Modules — there's no single `run()`/finding to
-produce, just a REPL that keeps issuing operator-typed actions against one
-open connection — so they live here as plain click commands, wired into
+"""Interactive remote shells: `froot client smb` (smbclient-style), `froot
+client ftp` (plain ftp(1)-style), `froot client rpcclient` (Impacket/Samba
+rpcclient-style), `froot client mssql` (Impacket mssqlclient-style) —
+grouped under one `client` command group since they're all "connect
+somewhere and drive a REPL" tools, the same genre as the real
+smbclient/ftp/rpcclient/mssqlclient binaries — and `froot winrm`
+(evil-winrm-style), kept top-level since it's a remote-exec shell, not a
+protocol client in that sense. Unlike the rest of the AD CLI, none of
+these are Modules — there's no single `run()`/finding to produce, just a
+REPL that keeps issuing operator-typed actions against one open connection
+— so they live here as plain click commands, wired into
 `cli/commands.py::register()` the same way the `ldap`/`adcs` utility groups
 are.
+
+`mssql` is the one exception to "we write our own REPL" (see smb/ftp/
+rpcclient below): Impacket's own `examples.mssqlshell.SQLSHELL` is already
+a large, battle-tested `cmd.Cmd` (enum_logins/xp_cmdshell/use_link/
+impersonation/upload/download/...) that `mssqlclient.py` itself just hands
+the live connection to — reimplementing that command set here would be
+pure risk for zero benefit, so `mssql_shell` only owns the
+AuthContext-to-TDS-login translation (`proto/mssql_client.py`) and then
+hands off to SQLSHELL.cmdloop() directly, exactly like the reference tool.
 """
 from __future__ import annotations
 
@@ -12,12 +27,15 @@ import ntpath
 import os
 
 import click
+from impacket.examples.mssqlshell import SQLSHELL
 
-from froot.cli.common import CliState, require_scope
+from froot.cli.common import AliasGroup, CliState, CONTEXT_SETTINGS, require_scope, resolve_target, target_option
 from froot.core.module import Impact
 from froot.domains.ad.cli.auth_flags import auth_options, build_auth
 from froot.domains.ad.proto.auth import AuthError
 from froot.domains.ad.proto.ftp_client import FtpClient, FtpError
+from froot.domains.ad.proto.mssql_client import MssqlClient, MssqlError
+from froot.domains.ad.proto.rpc_client import RpcClient, RpcError
 from froot.domains.ad.proto.smb_client import SmbClient, SmbError
 from froot.domains.ad.proto.winrm_client import WinrmClient, WinrmError
 
@@ -128,14 +146,15 @@ def _run_smb_shell(state: CliState, client: SmbClient, target: str, share: str) 
 
 
 @click.command("smb")
-@click.argument("target")
+@target_option
 @click.option("--share", default=None, help="SMB share to start in (omit to pick interactively)")
 @auth_options
 @click.pass_context
-def smb_shell(ctx, target, share, username, password, ask_pass, nt_hash, aes_key, domain, dc_ip,
-              kerberos, local_auth, no_pass):
-    """froot smb TARGET [--share NAME] -u user -p pass — interactive SMB shell (smbclient-style)."""
+def smb_shell(ctx, target_ip, target_hostname, share, username, password, ask_pass, nt_hash, aes_key,
+              domain, dc_ip, kerberos, local_auth, no_pass):
+    """froot client smb -i ip|--hostname name [--share NAME] -u user -p pass — interactive SMB shell (smbclient-style)."""
     state: CliState = ctx.obj
+    target = resolve_target(target_ip, target_hostname)
     require_scope(state).check(target)
     try:
         auth = build_auth(
@@ -209,15 +228,16 @@ def _run_winrm_shell(state: CliState, client: WinrmClient, target: str) -> None:
 
 
 @click.command("winrm")
-@click.argument("target")
+@target_option
 @click.option("--port", default=None, type=int, help="WinRM port (default: 5985, or 5986 with --ssl)")
 @click.option("--ssl", "use_ssl", is_flag=True, default=False, help="use HTTPS instead of HTTP")
 @auth_options
 @click.pass_context
-def winrm_shell(ctx, target, port, use_ssl, username, password, ask_pass, nt_hash, aes_key, domain,
-                 dc_ip, kerberos, local_auth, no_pass):
-    """froot winrm TARGET -u user -p pass — interactive remote-exec shell (evil-winrm-style)."""
+def winrm_shell(ctx, target_ip, target_hostname, port, use_ssl, username, password, ask_pass, nt_hash,
+                 aes_key, domain, dc_ip, kerberos, local_auth, no_pass):
+    """froot winrm -i ip|--hostname name -u user -p pass — interactive remote-exec shell (evil-winrm-style)."""
     state: CliState = ctx.obj
+    target = resolve_target(target_ip, target_hostname)
     require_scope(state).check(target)
     try:
         auth = build_auth(
@@ -229,12 +249,9 @@ def winrm_shell(ctx, target, port, use_ssl, username, password, ask_pass, nt_has
     auth.register_with_store(state.store, source_module="winrm.shell")
 
     click.secho(
-        f"\n[!] This opens an interactive remote-execution shell on {target} — every command runs "
+        f"\n[!] Opening an interactive remote-execution shell on {target} — every command runs "
         f"with {auth.principal}'s privileges until you type 'exit'.", err=True,
     )
-    if not click.confirm("Proceed?", default=False):
-        click.echo("aborted.")
-        return
 
     client = WinrmClient(target, auth, port=port, use_ssl=use_ssl)
     try:
@@ -339,14 +356,15 @@ def _run_ftp_shell(state: CliState, client: FtpClient, target: str) -> None:
 
 
 @click.command("ftp")
-@click.argument("target")
+@target_option
 @click.option("--port", default=21, type=int, help="FTP control port (default: 21)")
 @auth_options
 @click.pass_context
-def ftp_shell(ctx, target, port, username, password, ask_pass, nt_hash, aes_key, domain, dc_ip,
-              kerberos, local_auth, no_pass):
-    """froot ftp TARGET [--port 21] -u user -p pass — interactive FTP shell (ftp(1)-style)."""
+def ftp_shell(ctx, target_ip, target_hostname, port, username, password, ask_pass, nt_hash, aes_key,
+              domain, dc_ip, kerberos, local_auth, no_pass):
+    """froot client ftp -i ip|--hostname name [--port 21] -u user -p pass — interactive FTP shell (ftp(1)-style)."""
     state: CliState = ctx.obj
+    target = resolve_target(target_ip, target_hostname)
     require_scope(state).check(target)
     try:
         auth = build_auth(
@@ -370,3 +388,154 @@ def ftp_shell(ctx, target, port, username, password, ask_pass, nt_hash, aes_key,
         _run_ftp_shell(state, client, target)
     finally:
         client.close()
+
+
+RPCCLIENT_HELP = (
+    "srvinfo | netshareenum | lsaquery | enumdomusers | enumdomgroups | "
+    "queryuser <name> | lookupnames <name> [name ...] | help | exit"
+)
+
+
+def _run_rpcclient_shell(state: CliState, client: RpcClient, target: str) -> None:
+    click.secho(f"[*] rpcclient-style shell on {target} — type 'help' for commands, 'exit' to quit.", fg="green")
+
+    while True:
+        try:
+            line = click.prompt("rpcclient $>", prompt_suffix=" ")
+        except (EOFError, click.exceptions.Abort):
+            break
+        line = line.strip()
+        if not line:
+            continue
+        cmd, *args = line.split()
+        cmd = cmd.lower()
+
+        try:
+            if cmd in ("exit", "quit"):
+                break
+            elif cmd == "help":
+                click.echo(RPCCLIENT_HELP)
+            elif cmd == "srvinfo":
+                info = client.srvinfo()
+                click.echo(f"    {info['name']}  {info['comment']}  Windows {info['version']}")
+            elif cmd == "netshareenum":
+                for s in client.netshareenum():
+                    click.echo(f"    {s.name}" + (f"  ({s.remark})" if s.remark else ""))
+            elif cmd == "lsaquery":
+                info = client.lsaquery()
+                click.echo(f"    Domain Name: {info['domain']}")
+                click.echo(f"    Domain Sid: {info['sid']}")
+            elif cmd == "enumdomusers":
+                for u in client.enumdomusers():
+                    click.echo(f"    user:[{u.name}] rid:[0x{u.rid:x}]")
+            elif cmd == "enumdomgroups":
+                for g in client.enumdomgroups():
+                    click.echo(f"    group:[{g.name}] rid:[0x{g.rid:x}]")
+            elif cmd == "queryuser":
+                if not args:
+                    raise RpcError("usage: queryuser <name>")
+                u = client.queryuser(args[0])
+                click.echo(f"    User Name   :   {u.username}")
+                click.echo(f"    Full Name   :   {u.full_name}")
+                click.echo(f"    Comment     :   {u.comment}")
+                click.echo(f"    User RID    :   0x{u.rid:x}")
+                click.echo(f"    Acct Control:   0x{u.user_account_control:08x}")
+                click.echo(f"    Logon Count :   {u.logon_count}  Bad PW Count: {u.bad_password_count}")
+            elif cmd == "lookupnames":
+                if not args:
+                    raise RpcError("usage: lookupnames <name> [name ...]")
+                for name, sid in client.lookupnames(args).items():
+                    click.echo(f"    {name} {sid}")
+            else:
+                click.echo(f"unknown command: {cmd} (type 'help')")
+        except RpcError as exc:
+            click.secho(f"[x] {exc}", fg="red")
+        except Exception as exc:  # impacket's own DCERPCException and friends
+            click.secho(f"[x] {exc}", fg="red")
+
+
+@click.command("rpcclient")
+@target_option
+@auth_options
+@click.pass_context
+def rpcclient_shell(ctx, target_ip, target_hostname, username, password, ask_pass, nt_hash, aes_key,
+                     domain, dc_ip, kerberos, local_auth, no_pass):
+    """froot client rpcclient -i ip|--hostname name -u user -p pass — interactive DCE/RPC shell (Samba/Impacket rpcclient-style)."""
+    state: CliState = ctx.obj
+    target = resolve_target(target_ip, target_hostname)
+    require_scope(state).check(target)
+    try:
+        auth = build_auth(
+            username=username, password=password, ask_pass=ask_pass, nt_hash=nt_hash, aes_key=aes_key,
+            domain=domain, dc_ip=dc_ip, kerberos=kerberos, local_auth=local_auth, no_pass=no_pass,
+        )
+    except AuthError as exc:
+        raise click.ClickException(str(exc))
+    auth.register_with_store(state.store, source_module="rpcclient.shell")
+
+    client = RpcClient(target, auth)
+    try:
+        client.connect()
+    except RpcError as exc:
+        raise click.ClickException(str(exc))
+    except Exception as exc:
+        raise click.ClickException(f"RPC connection failed: {exc}")
+
+    click.secho(f"[*] Connected to {target} as {auth.principal}", fg="green")
+    try:
+        _run_rpcclient_shell(state, client, target)
+    finally:
+        client.close()
+
+
+@click.command("mssql")
+@target_option
+@click.option("--db", "database", default=None, help="MSSQL database instance (default: server default/master)")
+@click.option("--port", default=1433, type=int, help="target MSSQL port (default: 1433)")
+@click.option("--windows-auth", is_flag=True, default=False,
+              help="use Windows Authentication (NTLM) instead of SQL Server authentication")
+@click.option("--show", "show_queries", is_flag=True, default=False, help="echo each query before running it")
+@auth_options
+@click.pass_context
+def mssql_shell(ctx, target_ip, target_hostname, database, port, windows_auth, show_queries, username, password,
+                 ask_pass, nt_hash, aes_key, domain, dc_ip, kerberos, local_auth, no_pass):
+    """froot client mssql -i ip|--hostname name [--db NAME] [--windows-auth] -u user -p pass — interactive MSSQL shell (mssqlclient-style)."""
+    state: CliState = ctx.obj
+    target = resolve_target(target_ip, target_hostname)
+    require_scope(state).check(target)
+    try:
+        auth = build_auth(
+            username=username, password=password, ask_pass=ask_pass, nt_hash=nt_hash, aes_key=aes_key,
+            domain=domain, dc_ip=dc_ip, kerberos=kerberos, local_auth=local_auth, no_pass=no_pass,
+        )
+    except AuthError as exc:
+        raise click.ClickException(str(exc))
+    auth.register_with_store(state.store, source_module="mssql.shell")
+
+    client = MssqlClient(target, auth, port=port, database=database)
+    try:
+        client.connect(windows_auth=windows_auth)
+    except MssqlError as exc:
+        raise click.ClickException(str(exc))
+    except Exception as exc:
+        raise click.ClickException(f"MSSQL connection failed: {exc}")
+
+    _audit(state, "mssql.shell", (), target, {}, "session-opened")
+    click.secho(f"[*] Connected to {target} as {auth.principal}", fg="green")
+    try:
+        # Hand off straight to Impacket's own shell (see module docstring)
+        # rather than reimplementing its command set.
+        SQLSHELL(client.conn, show_queries).cmdloop()
+    finally:
+        client.close()
+
+
+@click.group("client", cls=AliasGroup, context_settings=CONTEXT_SETTINGS)
+def client_group():
+    """Interactive protocol clients: smb/ftp/rpcclient/mssql (smbclient/ftp/rpcclient/mssqlclient-style shells)."""
+
+
+client_group.add_command(smb_shell)
+client_group.add_command(ftp_shell)
+client_group.add_command(rpcclient_shell)
+client_group.add_command(mssql_shell)

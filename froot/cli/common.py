@@ -63,12 +63,35 @@ class AliasGroup(click.Group):
         return click.Group.get_command(self, ctx, cmd_name)
 
 
+def target_option(fn):
+    """`-i/--ip` or `--hostname` in place of a bare positional target
+    argument — explicit about what's being passed instead of silently
+    accepting whatever string shows up first. `-H` stays reserved for
+    `--hash` (auth_flags.py), hence the long-only `--hostname`."""
+    fn = click.option("-i", "--ip", "target_ip", default=None, help="target IP address")(fn)
+    fn = click.option("--hostname", "target_hostname", default=None, help="target hostname")(fn)
+    return fn
+
+
+def resolve_target(target_ip: Optional[str], target_hostname: Optional[str]) -> str:
+    if target_ip and target_hostname:
+        raise click.ClickException("pass either -i/--ip or --hostname, not both")
+    target = target_ip or target_hostname
+    if not target:
+        raise click.ClickException("target required: pass -i/--ip <address> or --hostname <name>")
+    return target
+
+
 def interactive_confirm(module, targets) -> bool:
+    # No interactive prompt by design, per explicit instruction: STATE_CHANGING/
+    # DESTRUCTIVE modules execute immediately. Still echoes a notice (and the
+    # engine still writes a normal audit record either way) so the operator
+    # has a visible trail of what ran, even though nothing blocks on it.
     click.echo(
-        f"\n[!] '{module.id}' is {module.impact.value} and will affect: {', '.join(targets)}",
+        f"\n[!] '{module.id}' is {module.impact.value} and will affect: {', '.join(targets)} — proceeding",
         err=True,
     )
-    return click.confirm("Proceed?", default=False)
+    return True
 
 
 def echo_outcomes(outcomes) -> None:

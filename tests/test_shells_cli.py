@@ -1,8 +1,10 @@
-"""CLI-level coverage for `froot smb`/`froot winrm`/`froot ftp`
-(froot/domains/ad/cli/shells.py) — drives the interactive REPLs end-to-end
-through the real CLI with a scripted stdin, mocking SmbClient/WinrmClient/
-FtpClient the way test_ad_cli_commands.py mocks LdapClient for the other
-leaf commands."""
+"""CLI-level coverage for `froot smb`/`froot winrm`/`froot ftp`/
+`froot rpcclient`/`froot mssql` (froot/domains/ad/cli/shells.py) — drives
+the interactive REPLs end-to-end through the real CLI with a scripted
+stdin, mocking SmbClient/WinrmClient/FtpClient/RpcClient/MssqlClient the
+way test_ad_cli_commands.py mocks LdapClient for the other leaf commands.
+`mssql` mocks SQLSHELL too, since it hands off to Impacket's own cmd.Cmd
+rather than a REPL of our own."""
 from __future__ import annotations
 
 import datetime as dt
@@ -56,7 +58,7 @@ def test_smb_shell_picks_a_share_lists_and_downloads(tmp_path, monkeypatch):
         instance.list_dir.return_value = ["loot.txt", ".", ".."]
 
         result = CliRunner().invoke(cli, [
-            "-e", str(eng_path), "smb", DC, "-d", "lab.local", "-u", "op", "-p", "x",
+            "-e", str(eng_path), "client", "smb", "-i", DC, "-d", "lab.local", "-u", "op", "-p", "x",
         ], input="C$\nls\nget loot.txt\nexit\n")
 
     assert result.exit_code == 0, result.output
@@ -70,14 +72,17 @@ def test_smb_shell_refuses_out_of_scope_target_without_connecting(tmp_path, monk
 
     with patch("froot.domains.ad.cli.shells.SmbClient") as mock_cls:
         result = CliRunner().invoke(cli, [
-            "-e", str(eng_path), "smb", "not-in-scope.evil.com", "-d", "lab.local", "-u", "op", "-p", "x",
+            "-e", str(eng_path), "client", "smb", "-i", "not-in-scope.evil.com", "-d", "lab.local", "-u", "op", "-p", "x",
         ])
 
     assert result.exit_code != 0
     mock_cls.assert_not_called()
 
 
-def test_winrm_shell_runs_a_command_after_confirmation(tmp_path, monkeypatch):
+def test_winrm_shell_runs_a_command_without_prompting(tmp_path, monkeypatch):
+    """STATE_CHANGING actions execute immediately, no confirmation prompt —
+    explicit instruction after the engine-level confirm gate was also
+    dropped (see interactive_confirm in cli/common.py)."""
     monkeypatch.chdir(tmp_path)
     eng_path = _engagement_file(tmp_path)
 
@@ -90,25 +95,12 @@ def test_winrm_shell_runs_a_command_after_confirmation(tmp_path, monkeypatch):
         instance.run_ps.side_effect = [probe, whoami]
 
         result = CliRunner().invoke(cli, [
-            "-e", str(eng_path), "winrm", DC, "-d", "lab.local", "-u", "op", "-p", "x",
-        ], input="y\nwhoami\nexit\n")
+            "-e", str(eng_path), "winrm", "-i", DC, "-d", "lab.local", "-u", "op", "-p", "x",
+        ], input="whoami\nexit\n")
 
     assert result.exit_code == 0, result.output
     assert "lab\\op" in result.output
-
-
-def test_winrm_shell_aborted_on_declined_confirmation_never_connects(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    eng_path = _engagement_file(tmp_path)
-
-    with patch("froot.domains.ad.cli.shells.WinrmClient") as mock_cls:
-        result = CliRunner().invoke(cli, [
-            "-e", str(eng_path), "winrm", DC, "-d", "lab.local", "-u", "op", "-p", "x",
-        ], input="N\n")
-
-    assert result.exit_code == 0, result.output
-    assert "aborted" in result.output
-    mock_cls.assert_not_called()
+    mock_cls.assert_called_once()
 
 
 def test_ftp_shell_lists_and_downloads(tmp_path, monkeypatch):
@@ -125,7 +117,7 @@ def test_ftp_shell_lists_and_downloads(tmp_path, monkeypatch):
         instance.list_dir.return_value = [FtpEntry(name="loot.txt", is_dir=False)]
 
         result = CliRunner().invoke(cli, [
-            "-e", str(eng_path), "ftp", DC, "-u", "op", "-p", "x",
+            "-e", str(eng_path), "client", "ftp", "-i", DC, "-u", "op", "-p", "x",
         ], input="ls\nget loot.txt\nexit\n")
 
     assert result.exit_code == 0, result.output
@@ -139,7 +131,80 @@ def test_ftp_shell_refuses_out_of_scope_target_without_connecting(tmp_path, monk
 
     with patch("froot.domains.ad.cli.shells.FtpClient") as mock_cls:
         result = CliRunner().invoke(cli, [
-            "-e", str(eng_path), "ftp", "not-in-scope.evil.com", "-u", "op", "-p", "x",
+            "-e", str(eng_path), "client", "ftp", "-i", "not-in-scope.evil.com", "-u", "op", "-p", "x",
+        ])
+
+    assert result.exit_code != 0
+    mock_cls.assert_not_called()
+
+
+def test_rpcclient_shell_runs_srvinfo_and_queryuser(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    eng_path = _engagement_file(tmp_path)
+
+    from froot.domains.ad.proto.rpc_client import RpcUserInfo
+
+    with patch("froot.domains.ad.cli.shells.RpcClient") as mock_cls:
+        instance = mock_cls.return_value
+        instance.connect.return_value = instance
+        instance.srvinfo.return_value = {"name": "DC01", "comment": "", "version": "10.0"}
+        instance.queryuser.return_value = RpcUserInfo(
+            rid=1104, username="athelstan", full_name="Athelstan the Monk", comment="",
+            user_account_control=512, bad_password_count=0, logon_count=3,
+        )
+
+        result = CliRunner().invoke(cli, [
+            "-e", str(eng_path), "client", "rpcclient", "-i", DC, "-d", "valhalla.local", "-u", "op", "-p", "x",
+        ], input="srvinfo\nqueryuser athelstan\nexit\n")
+
+    assert result.exit_code == 0, result.output
+    assert "DC01" in result.output
+    assert "athelstan" in result.output
+    instance.queryuser.assert_called_once_with("athelstan")
+
+
+def test_rpcclient_shell_refuses_out_of_scope_target_without_connecting(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    eng_path = _engagement_file(tmp_path)
+
+    with patch("froot.domains.ad.cli.shells.RpcClient") as mock_cls:
+        result = CliRunner().invoke(cli, [
+            "-e", str(eng_path), "client", "rpcclient", "-i", "not-in-scope.evil.com", "-u", "op", "-p", "x",
+        ])
+
+    assert result.exit_code != 0
+    mock_cls.assert_not_called()
+
+
+def test_mssql_shell_connects_then_hands_off_to_sqlshell(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    eng_path = _engagement_file(tmp_path)
+
+    with patch("froot.domains.ad.cli.shells.MssqlClient") as mock_cls, \
+         patch("froot.domains.ad.cli.shells.SQLSHELL") as mock_shell_cls:
+        instance = mock_cls.return_value
+        instance.connect.return_value = instance
+        instance.conn = MagicMock()
+
+        result = CliRunner().invoke(cli, [
+            "-e", str(eng_path), "client", "mssql", "-i", DC, "--db", "master",
+            "-d", "lab.local", "-u", "sa", "-p", "x",
+        ])
+
+    assert result.exit_code == 0, result.output
+    instance.connect.assert_called_once_with(windows_auth=False)
+    mock_shell_cls.assert_called_once_with(instance.conn, False)
+    mock_shell_cls.return_value.cmdloop.assert_called_once()
+    instance.close.assert_called_once()
+
+
+def test_mssql_shell_refuses_out_of_scope_target_without_connecting(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    eng_path = _engagement_file(tmp_path)
+
+    with patch("froot.domains.ad.cli.shells.MssqlClient") as mock_cls:
+        result = CliRunner().invoke(cli, [
+            "-e", str(eng_path), "client", "mssql", "-i", "not-in-scope.evil.com", "-u", "sa", "-p", "x",
         ])
 
     assert result.exit_code != 0

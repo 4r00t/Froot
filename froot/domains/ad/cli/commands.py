@@ -1,18 +1,23 @@
 """AD domain CLI wiring: everything that used to be hand-written directly
 into `froot/cli/main.py` before the AD/web split. Owns the AD attack-phase
-groups (enum/access), the `collect-bloodhound` one-shot export, and the
+groups (enum/rpc/kerberos — the latter two are Phase.ACCESS's and
+Phase.CREDACCESS's module groups, displayed as "rpc"/"kerberos" via
+PHASE_GROUP_NAMES below), the `collect-bloodhound` one-shot export, and the
 `ldap`/`adcs` utility groups.
 
-recon, cred, lateral, privesc, dominance, enum.ldap.acl and the `acl`
-utility group were removed (not implemented, just unregistered) once real
-AD usage showed they weren't earning their place: recon.domain only ever
-decorated the graph with a Domain node nothing else required; enum.ldap.acl
-was the only writer of ACL edges into the local graph and `acl from/to` its
-only reader, so once ACL-path analysis moved to `collect-bloodhound` +
-BloodHound CE, both sides of that pair were dead weight; cred/lateral/
-privesc/dominance never had a single AD module registered under them. Re-add
-a phase to MODULE_PHASES (and write real modules for it) whenever there's
-something to run there.
+recon, enum.ldap.acl and the `acl` utility group were removed (not
+implemented, just unregistered) once real AD usage showed they weren't
+earning their place: recon.domain only ever decorated the graph with a
+Domain node nothing else required; enum.ldap.acl was the only writer of ACL
+edges into the local graph and `acl from/to` its only reader, so once
+ACL-path analysis moved to `collect-bloodhound` + BloodHound CE, both sides
+of that pair were dead weight. lateral/privesc/dominance never had a
+single AD module registered under them; cred got its first modules
+(as-reproasting/kerberoasting/password-spray, all raw-Kerberos-AS-REQ
+credential-access techniques — displayed as "kerberos" rather than
+"roasting" once password-spray joined the other two, since spraying isn't
+roasting) and was re-added to MODULE_PHASES. Re-add a phase here (and
+write real modules for it) whenever there's something to run there.
 
 `register(cli)` is the single entry point the composition root
 (`froot/cli/main.py`) calls — nothing outside this package reaches into
@@ -33,17 +38,34 @@ from froot.cli.common import (
     interactive_confirm,
     make_engine,
     require_scope,
+    resolve_target,
+    target_option,
 )
 from froot.core.module import Impact, Phase
 from froot.core.registry import default_registry
 from froot.domains.ad.cli.auth_flags import auth_options, build_auth
 from froot.domains.ad.proto.auth import AuthError
 from froot.domains.ad.proto.ldap_client import DEFAULT_ATTRIBUTES, LdapClient
-from froot.domains.ad.cli.shells import ftp_shell, smb_shell, winrm_shell
+from froot.domains.ad.cli.shells import client_group, winrm_shell
 
 MODULE_PACKAGE = "froot.domains.ad.modules"
 
-MODULE_PHASES = [Phase.ENUM, Phase.ACCESS]
+MODULE_PHASES = [Phase.ENUM, Phase.ACCESS, Phase.CREDACCESS]
+
+# `Phase.ACCESS`/`Phase.CREDACCESS` are core enums shared with the web domain
+# (their `.value`s, "access"/"cred", feed web's own CLI group naming too), so
+# they aren't renamed here. The AD CLI groups built from them are displayed
+# as "rpc"/"kerberos" instead: set-password/add-member mirror `net rpc
+# password`/`net rpc group addmem` (and sit next to the real DCE/RPC-speaking
+# `rpcclient` shell, proto/rpc_client.py); as-reproasting/kerberoasting/
+# password-spray all speak raw Kerberos AS-REQ, hence "kerberos" rather than
+# the bare "cred" — or "roasting", which stopped fitting once password-spray
+# (no ticket, nothing to crack offline) joined the two roast modules.
+PHASE_GROUP_NAMES = {Phase.ACCESS: "rpc", Phase.CREDACCESS: "kerberos"}
+
+
+def _group_name(phase: Phase) -> str:
+    return PHASE_GROUP_NAMES.get(phase, phase.value)
 
 
 # ---------------------------------------------------------------------------
@@ -51,13 +73,14 @@ MODULE_PHASES = [Phase.ENUM, Phase.ACCESS]
 # ---------------------------------------------------------------------------
 
 def _make_leaf_command(module) -> click.Command:
-    @click.argument("targets", nargs=-1, required=True)
+    @target_option
     @auth_options
     @click.option("--dry-run", is_flag=True, default=False, help="preview the action without executing it")
     @click.pass_context
-    def _cmd(ctx, targets, username, password, ask_pass, nt_hash, aes_key, domain, dc_ip, kerberos,
-              local_auth, no_pass, dry_run, **module_params):
+    def _cmd(ctx, target_ip, target_hostname, username, password, ask_pass, nt_hash, aes_key, domain, dc_ip,
+              kerberos, local_auth, no_pass, dry_run, **module_params):
         state: CliState = ctx.obj
+        target = resolve_target(target_ip, target_hostname)
         engine = make_engine(state)
         try:
             auth = build_auth(
@@ -69,7 +92,7 @@ def _make_leaf_command(module) -> click.Command:
         auth.register_with_store(state.store, source_module=module.id)
 
         outcomes = engine.run(
-            module, targets=list(targets), params=module_params, auth=auth,
+            module, targets=[target], params=module_params, auth=auth,
             dry_run=dry_run, confirm=interactive_confirm,
         )
         echo_outcomes(outcomes)
@@ -84,13 +107,16 @@ def _make_leaf_command(module) -> click.Command:
 
 
 def _make_all_command(phase: Phase) -> click.Command:
-    @click.argument("targets", nargs=-1, required=True)
+    group_name = _group_name(phase)
+
+    @target_option
     @auth_options
     @click.pass_context
-    def _all_cmd(ctx, targets, username, password, ask_pass, nt_hash, aes_key, domain, dc_ip, kerberos,
-                  local_auth, no_pass):
+    def _all_cmd(ctx, target_ip, target_hostname, username, password, ask_pass, nt_hash, aes_key, domain,
+                  dc_ip, kerberos, local_auth, no_pass):
         """Run every read-only module in this group (DESIGN.md §5.1)."""
         state: CliState = ctx.obj
+        target = resolve_target(target_ip, target_hostname)
         engine = make_engine(state)
         try:
             auth = build_auth(
@@ -99,12 +125,12 @@ def _make_all_command(phase: Phase) -> click.Command:
             )
         except AuthError as exc:
             raise click.ClickException(str(exc))
-        auth.register_with_store(state.store, source_module=f"{phase.value}.all")
+        auth.register_with_store(state.store, source_module=f"{group_name}.all")
 
         caps = {"LDAP_REACHABLE", "SMB_REACHABLE", "VALID_CREDENTIAL", "DOMAIN_ENUMERATED"}
-        results = engine.run_group_all(phase, targets=list(targets), params={}, auth=auth, available_capabilities=caps)
+        results = engine.run_group_all(phase, targets=[target], params={}, auth=auth, available_capabilities=caps)
         if not results:
-            click.echo(f"(no read-only modules registered yet for group '{phase.value}')")
+            click.echo(f"(no read-only modules registered yet for group '{group_name}')")
         for module_id, outcomes in results.items():
             click.echo(f"\n== {module_id} ==")
             echo_outcomes(outcomes)
@@ -113,7 +139,7 @@ def _make_all_command(phase: Phase) -> click.Command:
 
 
 def _build_phase_group(phase: Phase) -> click.Group:
-    @click.group(cls=AliasGroup, name=phase.value, context_settings=CONTEXT_SETTINGS)
+    @click.group(cls=AliasGroup, name=_group_name(phase), context_settings=CONTEXT_SETTINGS)
     def _group():
         pass
 
@@ -124,13 +150,13 @@ def _build_phase_group(phase: Phase) -> click.Group:
 
 
 @click.command("collect-bloodhound")
-@click.argument("target")
-@click.argument("output", type=click.Path())
+@click.option("--zip", "output", required=True, type=click.Path(), help="output .zip filename")
+@target_option
 @auth_options
 @click.pass_context
-def _enum_collect_bloodhound(ctx, target, output, username, password, ask_pass, nt_hash, aes_key, domain,
-                              dc_ip, kerberos, local_auth, no_pass):
-    """froot enum collect-bloodhound TARGET OUTPUT.zip -d domain -u user -A
+def _enum_collect_bloodhound(ctx, output, target_ip, target_hostname, username, password, ask_pass, nt_hash,
+                              aes_key, domain, dc_ip, kerberos, local_auth, no_pass):
+    """froot enum collect-bloodhound --zip OUTPUT.zip -i ip|--hostname name -d domain -u user -A
 
     One-shot collection with NO persistence (never reads or writes
     .froot/graph.db): ONE generic LDAP sweep over the whole domain naming
@@ -146,6 +172,7 @@ def _enum_collect_bloodhound(ctx, target, output, username, password, ask_pass, 
     from froot.domains.ad.model.bloodhound_export import build_bloodhound_export, write_bloodhound_zip
 
     state: CliState = ctx.obj
+    target = resolve_target(target_ip, target_hostname)
     scope = require_scope(state)
     scope.check(target)
     try:
@@ -180,18 +207,19 @@ def ldap():
 
 
 @ldap.command("query")
-@click.argument("target")
 @click.option("--filter", "ldap_filter", required=True, help="RFC 4515 LDAP filter")
 @click.option("--attributes", default=None, help="comma-separated attribute list (default: common set)")
 @click.option("--base", default=None, help="search base DN (default: domain naming context)")
 @click.option("--scope", "ldap_scope", default="subtree", type=click.Choice(["base", "onelevel", "subtree"]))
 @click.option("--output", "fmt", default="table", type=click.Choice(["table", "json"]))
+@target_option
 @auth_options
 @click.pass_context
-def ldap_query(ctx, target, ldap_filter, attributes, base, ldap_scope, fmt,
+def ldap_query(ctx, target_ip, target_hostname, ldap_filter, attributes, base, ldap_scope, fmt,
                 username, password, ask_pass, nt_hash, aes_key, domain, dc_ip, kerberos, local_auth, no_pass):
-    """froot ldap query --filter '(...)' [--attributes a,b,c]"""
+    """froot ldap query -i ip|--hostname name --filter '(...)' [--attributes a,b,c]"""
     state: CliState = ctx.obj
+    target = resolve_target(target_ip, target_hostname)
     scope_guard = require_scope(state)
     scope_guard.check(target)
     try:
@@ -235,15 +263,16 @@ def adcs():
 
 
 @adcs.command("find")
-@click.argument("target")
 @click.option("--vulnerable", is_flag=True, default=False, help="only report flagged misconfigurations")
 @click.option("--esc", default=None, help="comma-separated ESC classes to filter on, e.g. 1,8")
+@target_option
 @auth_options
 @click.pass_context
-def adcs_find(ctx, target, vulnerable, esc, username, password, ask_pass, nt_hash, aes_key, domain,
-              dc_ip, kerberos, local_auth, no_pass):
-    """froot adcs find [--vulnerable] [--esc 1,8] — enumerate CAs/templates."""
+def adcs_find(ctx, target_ip, target_hostname, vulnerable, esc, username, password, ask_pass, nt_hash,
+              aes_key, domain, dc_ip, kerberos, local_auth, no_pass):
+    """froot adcs find -i ip|--hostname name [--vulnerable] [--esc 1,8] — enumerate CAs/templates."""
     state: CliState = ctx.obj
+    target = resolve_target(target_ip, target_hostname)
     require_scope(state).check(target)
     click.secho(
         "[i] ESC-class vulnerability detection is planned for roadmap milestone P3 "
@@ -275,6 +304,5 @@ def register(cli: click.Group) -> None:
 
     cli.add_command(ldap)
     cli.add_command(adcs)
-    cli.add_command(smb_shell)
     cli.add_command(winrm_shell)
-    cli.add_command(ftp_shell)
+    cli.add_command(client_group)
