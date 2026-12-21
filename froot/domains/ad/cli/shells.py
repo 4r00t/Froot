@@ -207,7 +207,7 @@ def _decode_winrm_stderr(raw: str) -> str:
     return re.sub(r"_x([0-9A-Fa-f]{4})_", lambda m: chr(int(m.group(1), 16)), text)
 
 
-def _run_winrm_shell(state: CliState, client: WinrmClient, target: str) -> None:
+def _run_winrm_shell(client: WinrmClient, target: str) -> None:
     probe = client.run_ps("(Get-Location).Path")
     cwd = probe.std_out.strip() or "C:\\"
     click.secho(f"[*] evil-winrm-style shell on {target} — type 'exit' to quit.", fg="green")
@@ -239,10 +239,12 @@ def _run_winrm_shell(state: CliState, client: WinrmClient, target: str) -> None:
         err = _decode_winrm_stderr(result.std_err).rstrip() if result.std_err else ""
         if err:
             click.secho(err, fg="red")
-        _audit(
-            state, "winrm.shell", ("T1059.001",), target, {"command": line},
-            "ok" if result.status_code == 0 else f"exit={result.status_code}",
-        )
+        # No per-command _audit() call here (unlike smb/ftp's get/put/mkdir/
+        # etc.): every typed line would print its own "[✓] winrm.shell ->
+        # ... result=ok" status line, which is just noise in an interactive
+        # shell — one command per audit line doesn't read like a shell
+        # session. The "session-opened" record below (at connect time) is
+        # the one durable audit entry for the whole shell.
 
         if line.split()[0].lower() in ("cd", "set-location", "chdir"):
             where = client.run_ps("(Get-Location).Path")
@@ -284,7 +286,7 @@ def winrm_shell(ctx, target_ip, target_hostname, port, use_ssl, username, passwo
     _audit(state, "winrm.shell", ("T1021.006",), target, {}, "session-opened")
     click.secho(f"[*] Connected to {target} as {auth.principal}", fg="green")
     try:
-        _run_winrm_shell(state, client, target)
+        _run_winrm_shell(client, target)
     finally:
         client.close()
 

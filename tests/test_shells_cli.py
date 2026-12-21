@@ -101,6 +101,10 @@ def test_winrm_shell_runs_a_command_without_prompting(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert "lab\\op" in result.output
     mock_cls.assert_called_once()
+    # One audit line per typed command would read as noise in an
+    # interactive shell — only the "session-opened" record (at connect
+    # time) should ever print, not a second one after "whoami".
+    assert result.output.count("winrm.shell") == 1
 
 
 def test_decode_winrm_stderr_passes_through_plain_text():

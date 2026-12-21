@@ -178,6 +178,15 @@ class PsexecClient:
             stderr_pipe.start()
 
             self._smb.writeNamedPipe(tid, fid_main, packet.getData())
+            # RemComSvc also creates a stdin pipe and (per Impacket's own
+            # psexec.py RemoteStdInPipe) blocks internally until something
+            # connects to it, before it ever runs the command or replies on
+            # the main pipe — without this, readNamedPipe() below hangs
+            # forever. There's nothing to actually send (one-shot exec, no
+            # interactive input), so connect and immediately close it —
+            # that alone unblocks RemComSvc, and closing promptly also
+            # signals EOF to any remote read of stdin.
+            self._connect_and_close_stdin(tid, rf"\{RemComSTDIN}{machine}{pid}")
             ans = self._smb.readNamedPipe(tid, fid_main, 8)
 
             stdout_pipe.join(timeout=5)
@@ -191,6 +200,16 @@ class PsexecClient:
 
         output = b"".join(stdout_buf + stderr_buf).decode(errors="replace")
         return ExecResult(output=output, error_code=error_code, return_code=return_code)
+
+    def _connect_and_close_stdin(self, tid, pipe: str) -> None:
+        try:
+            self._smb.waitNamedPipe(tid, pipe)
+            fid = self._smb.openFile(
+                tid, pipe, smb.FILE_WRITE_DATA | smb.FILE_APPEND_DATA, creationOption=0x40, fileAttributes=0x80,
+            )
+            self._smb.closeFile(tid, fid)
+        except Exception:
+            pass  # best-effort — some RemComSvc builds don't wait on this at all
 
     def _open_pipe(self, tid, pipe: str, access_mask: int):
         tries = 10
