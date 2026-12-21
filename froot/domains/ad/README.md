@@ -20,17 +20,22 @@ froot/domains/ad/
     rpc_client.py           RpcClient, real SAMR/LSARPC/SRVSVC over DCE/RPC (backs the `froot client rpcclient` shell)
     kerberos_client.py      AS-REQ/TGS-REQ primitives on impacket.krb5 (backs modules/kerberos/*)
     mssql_client.py          MssqlClient, on impacket.tds (login only — backs the `froot client mssql` shell)
+    smbexec_client.py        SmbexecClient, SCMR service + admin-share output redirect (backs lateral.smbexec)
+    psexec_client.py         PsexecClient, on impacket's RemComSvc/ServiceInstall (backs lateral.psexec)
+    wmiexec_client.py        WmiexecClient, Win32_Process.Create over DCOM (backs lateral.wmiexec)
+    dcomexec_client.py       DcomexecClient, MMC20/ShellWindows/ShellBrowserWindow over DCOM (backs lateral.dcomexec)
   modules/
     enum/ldap_users.py, ldap_groups.py, ldap_computers.py, smb_shares.py, ftp_shares.py, lookup_sid.py
-    rpc/set_password.py, add_group_member.py
+    rpc/set_password.py, add_group_member.py, owner_edit.py
     kerberos/as_reproasting.py, kerberoasting.py, password_spray.py
+    lateral/smbexec.py, psexec.py, wmiexec.py, dcomexec.py
   model/
     bh_acl.py              entrytype-aware ACE decoder (enum collect-bloodhound)
     bloodhound_collect.py  one-sweep LDAP collector
     bloodhound_export.py   BloodHound CE ingest-zip schema builder
   cli/
     auth_flags.py          -u/-p/-H/--aes/-k/... click options
-    commands.py            wires enum/rpc/.../ldap/adcs, registers via register(cli)
+    commands.py            wires enum/rpc/kerberos/exec/.../ldap/adcs, registers via register(cli)
     shells.py               `froot client` group (smb/ftp/rpcclient) + top-level `froot winrm`
 ```
 
@@ -60,29 +65,67 @@ upload/download/...) that `mssqlclient.py` itself just drives the same way.
 pywinrm's NTLM transport has no verified hash-injection hook, and there's no
 WinRM-capable host reachable from a dev box to test one against.
 
-The `rpc` CLI group (`froot rpc set-password`/`add-member`) is still built
-from the shared core `Phase.ACCESS` enum — only its displayed name changed
-(see `cli/commands.py`'s `PHASE_GROUP_NAMES`), since that enum is shared
-with the web domain and isn't AD's to rename. Don't confuse it with
-`froot client rpcclient`: that's a different, unrelated command — an
+The `rpc` CLI group (`froot rpc set-password`/`add-member`/`owner-edit`) is
+still built from the shared core `Phase.ACCESS` enum — only its displayed
+name changed (see `cli/commands.py`'s `PHASE_GROUP_NAMES`), since that enum
+is shared with the web domain and isn't AD's to rename. Don't confuse it
+with `froot client rpcclient`: that's a different, unrelated command — an
 interactive shell over real DCE/RPC (SAMR/LSARPC/SRVSVC), not an ACL-abuse
 module.
+
+`rpc.owner-edit` (mirrors Impacket's owneredit.py) reads or overwrites a
+principal's `nTSecurityDescriptor` OwnerSid by abusing WriteOwner —
+`LdapClient.get_owner_sid()`/`set_owner()`/`resolve_sid()`
+(proto/ldap_client.py), same ACL-abuse-over-LDAPS lineage as
+`set_password()`/`add_group_member()`. `--action` defaults to `read`
+(same default as owneredit.py — taking ownership is usually step one of a
+longer chain, not something to do by accident), but the module is
+STATE_CHANGING regardless of `--action`: the engine's confirmation gate
+(DESIGN.md §8.2) only ever looks at `Module.impact`, a module-level
+property, never at the params a given invocation happened to pass.
 
 recon (domain.py), enum.ldap.acl, and the `acl` utility group were removed:
 recon.domain only ever decorated the graph with a Domain node nothing else
 required, and ACL-path analysis now lives in `enum collect-bloodhound` +
-BloodHound CE rather than the old local-graph `acl from/to` pair. lateral
-and privesc are still reserved `Phase` values with no AD modules
-registered yet — add a module under `modules/<phase>/` and list the phase
-in `cli/commands.py`'s `MODULE_PHASES` to bring one back. `cred`
-(`Phase.CREDACCESS`) got its first modules — `kerberos.as-reproasting`,
-`kerberos.kerberoasting`, `kerberos.password-spray` — all raw Kerberos
-AS-REQ techniques, displayed as the `froot kerberos` group (not
-"roasting": that stopped fitting once password-spray, which produces no
-crackable ticket, joined the two roast modules — see `PHASE_GROUP_NAMES`).
-`enum.lookup-sid` (brute-forces RIDs over LSAT, mirrors Impacket's
-lookupsid.py) uses `RpcClient.account_domain_sid()`/`lookup_sids()`
-(proto/rpc_client.py) the same way the `rpcclient` shell does.
+BloodHound CE rather than the old local-graph `acl from/to` pair. privesc
+is still a reserved `Phase` value with no AD modules registered yet — add a
+module under `modules/<phase>/` and list the phase in `cli/commands.py`'s
+`MODULE_PHASES` to bring one back. `cred` (`Phase.CREDACCESS`) got its
+first modules — `kerberos.as-reproasting`, `kerberos.kerberoasting`,
+`kerberos.password-spray` — all raw Kerberos AS-REQ techniques, displayed
+as the `froot kerberos` group (not "roasting": that stopped fitting once
+password-spray, which produces no crackable ticket, joined the two roast
+modules — see `PHASE_GROUP_NAMES`). `enum.lookup-sid` (brute-forces RIDs
+over LSAT, mirrors Impacket's lookupsid.py) uses
+`RpcClient.account_domain_sid()`/`lookup_sids()` (proto/rpc_client.py) the
+same way the `rpcclient` shell does.
+
+`lateral` (`Phase.LATERAL`) got its first modules too —
+`lateral.smbexec`/`psexec`/`wmiexec`/`dcomexec`, displayed as the `froot
+exec` group (not the bare "lateral": all four are "run one command on the
+target" techniques, same genre as Impacket's own smbexec.py/psexec.py/
+wmiexec.py/dcomexec.py, which is exactly what each mirrors). All four are
+STATE_CHANGING — a real process runs on the target — so (unlike the
+read-only enum modules) they're never picked up by `froot exec all`
+(`core/registry.py::by_phase` only returns READ_ONLY modules there) and
+always go through the engine's confirmation gate. They differ in what
+runs the command and how output comes back:
+- `smbexec`/`psexec` create a Windows service (SCMR / Impacket's own
+  RemComSvc respectively) — noisier (service create/start/delete events),
+  but `psexec` alone runs the command as SYSTEM rather than as the
+  authenticated user.
+- `wmiexec`/`dcomexec` use WMI's `Win32_Process.Create` and a stock DCOM
+  automation object's `ExecuteShellCommand`/`ShellExecute`
+  (MMC20.Application/ShellWindows/ShellBrowserWindow, selectable via
+  `--object`) respectively — no service, so quieter, but both run as the
+  authenticated user and `dcomexec` can't use Kerberos at all (see
+  `proto/dcomexec_client.py`'s docstring — the DCOM objects are hosted in
+  the caller's own session and don't accept HOST/<target> service
+  tickets).
+- `smbexec`/`wmiexec`/`dcomexec` all redirect stdout/stderr into a file on
+  an admin share (`--share`, default `C$`/`ADMIN$`) and read it back over
+  SMB; `psexec`'s RemComSvc streams output over its own named pipes
+  instead, so it has no `--share` option.
 
 `froot/model/graph.py` (Node/Edge/GraphStore/NodeKind/INTERESTING_RIGHTS)
 stays in core, not here — it's the shared attack-graph store both domains

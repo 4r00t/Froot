@@ -1,9 +1,9 @@
 """AD domain CLI wiring: everything that used to be hand-written directly
 into `froot/cli/main.py` before the AD/web split. Owns the AD attack-phase
-groups (enum/rpc/kerberos — the latter two are Phase.ACCESS's and
-Phase.CREDACCESS's module groups, displayed as "rpc"/"kerberos" via
-PHASE_GROUP_NAMES below), the `collect-bloodhound` one-shot export, and the
-`ldap`/`adcs` utility groups.
+groups (enum/rpc/kerberos/exec — the latter three are Phase.ACCESS's,
+Phase.CREDACCESS's, and Phase.LATERAL's module groups, displayed as
+"rpc"/"kerberos"/"exec" via PHASE_GROUP_NAMES below), the
+`collect-bloodhound` one-shot export, and the `ldap`/`adcs` utility groups.
 
 recon, enum.ldap.acl and the `acl` utility group were removed (not
 implemented, just unregistered) once real AD usage showed they weren't
@@ -16,8 +16,11 @@ single AD module registered under them; cred got its first modules
 (as-reproasting/kerberoasting/password-spray, all raw-Kerberos-AS-REQ
 credential-access techniques — displayed as "kerberos" rather than
 "roasting" once password-spray joined the other two, since spraying isn't
-roasting) and was re-added to MODULE_PHASES. Re-add a phase here (and
-write real modules for it) whenever there's something to run there.
+roasting) and was re-added to MODULE_PHASES. lateral got its first modules
+too (smbexec/psexec/wmiexec/dcomexec, all "run one command on the target"
+techniques — displayed as "exec" rather than the bare "lateral"). Re-add a
+phase here (and write real modules for it) whenever there's something to
+run there.
 
 `register(cli)` is the single entry point the composition root
 (`froot/cli/main.py`) calls — nothing outside this package reaches into
@@ -50,18 +53,21 @@ from froot.domains.ad.cli.shells import client_group, winrm_shell
 
 MODULE_PACKAGE = "froot.domains.ad.modules"
 
-MODULE_PHASES = [Phase.ENUM, Phase.ACCESS, Phase.CREDACCESS]
+MODULE_PHASES = [Phase.ENUM, Phase.ACCESS, Phase.CREDACCESS, Phase.LATERAL]
 
-# `Phase.ACCESS`/`Phase.CREDACCESS` are core enums shared with the web domain
-# (their `.value`s, "access"/"cred", feed web's own CLI group naming too), so
-# they aren't renamed here. The AD CLI groups built from them are displayed
-# as "rpc"/"kerberos" instead: set-password/add-member mirror `net rpc
-# password`/`net rpc group addmem` (and sit next to the real DCE/RPC-speaking
-# `rpcclient` shell, proto/rpc_client.py); as-reproasting/kerberoasting/
-# password-spray all speak raw Kerberos AS-REQ, hence "kerberos" rather than
-# the bare "cred" — or "roasting", which stopped fitting once password-spray
-# (no ticket, nothing to crack offline) joined the two roast modules.
-PHASE_GROUP_NAMES = {Phase.ACCESS: "rpc", Phase.CREDACCESS: "kerberos"}
+# `Phase.ACCESS`/`Phase.CREDACCESS`/`Phase.LATERAL` are core enums shared with
+# the web domain (their `.value`s, "access"/"cred"/"lateral", feed web's own
+# CLI group naming too), so they aren't renamed here. The AD CLI groups built
+# from them are displayed as "rpc"/"kerberos"/"exec" instead: set-password/
+# add-member mirror `net rpc password`/`net rpc group addmem` (and sit next to
+# the real DCE/RPC-speaking `rpcclient` shell, proto/rpc_client.py); as-
+# reproasting/kerberoasting/password-spray all speak raw Kerberos AS-REQ,
+# hence "kerberos" rather than the bare "cred" — or "roasting", which stopped
+# fitting once password-spray (no ticket, nothing to crack offline) joined
+# the two roast modules; smbexec/psexec/wmiexec/dcomexec are all "run one
+# command on the target over SMB/DCOM" techniques, hence "exec" rather than
+# the bare "lateral" (DESIGN.md §9 P2 "lateral movement v1").
+PHASE_GROUP_NAMES = {Phase.ACCESS: "rpc", Phase.CREDACCESS: "kerberos", Phase.LATERAL: "exec"}
 
 
 def _group_name(phase: Phase) -> str:

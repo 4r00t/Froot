@@ -5,7 +5,8 @@ deliberately thin so the AD and web domains can each own their own CLI
 surface without touching this file or each other. The grammar is:
 
     froot <ad-phase> <action> -i IP|--hostname NAME [flags]   # AD modules
-    froot <ad-phase> all | -all | --all  -i IP|--hostname NAME # AD "all" sweep
+    froot <ad-phase> all | -all | --all  -i IP|--hostname NAME # AD "all" sweep (READ_ONLY modules only)
+    froot exec smbexec|psexec|wmiexec|dcomexec -i IP|--hostname NAME --command '...' [flags] # one-shot remote exec
     froot ldap|adcs ...                                         # AD utility groups
     froot client smb|ftp|rpcclient|mssql -i IP|--hostname NAME [flags] # protocol-client shells
     froot winrm -i IP|--hostname NAME [flags]                   # remote-exec shell
@@ -42,7 +43,7 @@ def cli(ctx, engagement_path):
     """froot — modular penetration testing framework (AD + web).
 
     Grammar:  froot <group> <action> -i IP|--hostname NAME [flags]
-    AD groups:   enum rpc kerberos | ldap adcs | client (smb/ftp/rpcclient/mssql) | winrm
+    AD groups:   enum rpc kerberos exec | ldap adcs | client (smb/ftp/rpcclient/mssql) | winrm
     Web groups:  web <phase> <action>
 
     Every network-touching command requires -e/--engagement pointing at an
