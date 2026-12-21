@@ -186,6 +186,27 @@ def smb_shell(ctx, target_ip, target_hostname, share, username, password, ask_pa
         client.close()
 
 
+def _decode_winrm_stderr(raw: str) -> str:
+    """pywinrm's `run_ps` hands back PowerShell's raw CLIXML-serialized error
+    stream verbatim when it's actually the Verbose/Debug/Warning/Progress
+    streams, not just Error — WinRM has no interactive host to render a
+    progress bar against, so PowerShell dumps everything into stderr as one
+    CLIXML document (e.g. "Preparing modules for first use" on the first
+    command of a session is a Progress record, not an error). Pull out only
+    the `<S S="Error">` lines; drop the rest so the shell doesn't paint
+    routine progress/verbose noise red on every command."""
+    if not raw.startswith("#< CLIXML"):
+        return raw
+    import re
+    import xml.sax.saxutils as saxutils
+
+    lines = re.findall(r'<S S="Error">(.*?)</S>', raw, re.DOTALL)
+    text = "".join(saxutils.unescape(line) for line in lines)
+    # CLIXML escapes control chars (CR/LF among them) as `_xHHHH_` rather
+    # than literal bytes, to keep the surrounding document well-formed XML.
+    return re.sub(r"_x([0-9A-Fa-f]{4})_", lambda m: chr(int(m.group(1), 16)), text)
+
+
 def _run_winrm_shell(state: CliState, client: WinrmClient, target: str) -> None:
     probe = client.run_ps("(Get-Location).Path")
     cwd = probe.std_out.strip() or "C:\\"
@@ -215,8 +236,9 @@ def _run_winrm_shell(state: CliState, client: WinrmClient, target: str) -> None:
 
         if result.std_out:
             click.echo(result.std_out.rstrip())
-        if result.std_err:
-            click.secho(result.std_err.rstrip(), fg="red")
+        err = _decode_winrm_stderr(result.std_err).rstrip() if result.std_err else ""
+        if err:
+            click.secho(err, fg="red")
         _audit(
             state, "winrm.shell", ("T1059.001",), target, {"command": line},
             "ok" if result.status_code == 0 else f"exit={result.status_code}",

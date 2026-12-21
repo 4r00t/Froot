@@ -136,9 +136,15 @@ class PsexecClient:
         dce = self._rpctransport.get_dce_rpc()
         try:
             dce.connect()
-            dce.disconnect()  # just a reachability probe — ServiceInstall opens its own DCE/RPC call
         except Exception as exc:
             raise PsexecError(f"SVCCTL connect failed: {exc}") from exc
+        # Deliberately not disconnecting `dce` here (unlike smbexec_client.py,
+        # which has no further use for its own dce/SCMR handle) — Impacket's
+        # own psexec.py never does either: `SMBTransport.disconnect()` zeroes
+        # out the transport's *own* SMB connection when it owns it
+        # (`self.__smb_connection = 0`), so a premature disconnect() here
+        # left get_smb_connection() returning the int 0 instead of a real
+        # connection, breaking the setTimeout() call below.
 
         self._smb = self._rpctransport.get_smb_connection()
         self._smb.setTimeout(100000)

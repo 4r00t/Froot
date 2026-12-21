@@ -103,6 +103,63 @@ def test_winrm_shell_runs_a_command_without_prompting(tmp_path, monkeypatch):
     mock_cls.assert_called_once()
 
 
+def test_decode_winrm_stderr_passes_through_plain_text():
+    from froot.domains.ad.cli.shells import _decode_winrm_stderr
+
+    assert _decode_winrm_stderr("boom") == "boom"
+
+
+def test_decode_winrm_stderr_drops_progress_only_clixml():
+    from froot.domains.ad.cli.shells import _decode_winrm_stderr
+
+    clixml = (
+        '#< CLIXML\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">'
+        '<Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T></TN>'
+        '<MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV>'
+        '<AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj></Objs>'
+    )
+    assert _decode_winrm_stderr(clixml) == ""
+
+
+def test_decode_winrm_stderr_extracts_error_stream_and_unescapes_control_chars():
+    from froot.domains.ad.cli.shells import _decode_winrm_stderr
+
+    clixml = (
+        '#< CLIXML\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">'
+        '<S S="Error">whoami : command not found_x000D__x000A_</S>'
+        '<S S="Error">at line:1</S></Objs>'
+    )
+    assert _decode_winrm_stderr(clixml) == "whoami : command not found\r\nat line:1"
+
+
+def test_winrm_shell_suppresses_progress_only_clixml_noise(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    eng_path = _engagement_file(tmp_path)
+
+    clixml_progress = (
+        '#< CLIXML\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">'
+        '<Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T></TN>'
+        '<MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV>'
+        '<AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj></Objs>'
+    )
+    probe = MagicMock(status_code=0, std_out="C:\\Users\\op", std_err="")
+    cd_result = MagicMock(status_code=0, std_out="", std_err=clixml_progress)
+    where = MagicMock(status_code=0, std_out="C:\\", std_err="")
+
+    with patch("froot.domains.ad.cli.shells.WinrmClient") as mock_cls:
+        instance = mock_cls.return_value
+        instance.connect.return_value = instance
+        instance.run_ps.side_effect = [probe, cd_result, where]
+
+        result = CliRunner().invoke(cli, [
+            "-e", str(eng_path), "winrm", "-i", DC, "-d", "lab.local", "-u", "op", "-p", "x",
+        ], input="cd ..\nexit\n")
+
+    assert result.exit_code == 0, result.output
+    assert "CLIXML" not in result.output
+    assert "Preparing modules" not in result.output
+
+
 def test_ftp_shell_lists_and_downloads(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     eng_path = _engagement_file(tmp_path)
