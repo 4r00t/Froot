@@ -27,7 +27,7 @@ froot/domains/ad/
   modules/
     enum/ldap_users.py, ldap_groups.py, ldap_computers.py, smb_shares.py, ftp_shares.py, lookup_sid.py
     rpc/set_password.py, add_group_member.py, owner_edit.py
-    kerberos/as_reproasting.py, kerberoasting.py, password_spray.py
+    kerberos/as_reproasting.py, kerberoasting.py, password_spray.py, get_tgt.py
     lateral/smbexec.py, psexec.py, wmiexec.py, dcomexec.py
   model/
     bh_acl.py              entrytype-aware ACE decoder (enum collect-bloodhound)
@@ -98,13 +98,22 @@ is still a reserved `Phase` value with no AD modules registered yet — add a
 module under `modules/<phase>/` and list the phase in `cli/commands.py`'s
 `MODULE_PHASES` to bring one back. `cred` (`Phase.CREDACCESS`) got its
 first modules — `kerberos.as-reproasting`, `kerberos.kerberoasting`,
-`kerberos.password-spray` — all raw Kerberos AS-REQ techniques, displayed
-as the `froot kerberos` group (not "roasting": that stopped fitting once
-password-spray, which produces no crackable ticket, joined the two roast
-modules — see `PHASE_GROUP_NAMES`). `enum.lookup-sid` (brute-forces RIDs
-over LSAT, mirrors Impacket's lookupsid.py) uses
+`kerberos.password-spray`, `kerberos.get-tgt` — all raw Kerberos AS-REQ
+techniques, displayed as the `froot kerberos` group (not "roasting": that
+stopped fitting once password-spray, which produces no crackable ticket,
+joined the two roast modules — see `PHASE_GROUP_NAMES`). `enum.lookup-sid`
+(brute-forces RIDs over LSAT, mirrors Impacket's lookupsid.py) uses
 `RpcClient.account_domain_sid()`/`lookup_sids()` (proto/rpc_client.py) the
 same way the `rpcclient` shell does.
+
+`kerberos.get-tgt` (mirrors Impacket's getTGT.py) requests a TGT — or,
+with `--service`, a Service Ticket directly through the AS-REQ — for
+whatever credential the operator already supplied, and saves it as a
+ccache file (`kerberos_client.get_tgt()`/`save_ccache()`) ready for
+`-k/--kerberos` (`KRB5CCNAME`) on any other command. No PKINIT/certificate
+support, unlike getTGT.py itself — that would need a certificate-handling
+story this project doesn't have yet. READ_ONLY: nothing is written to
+AD, only the local ccache file.
 
 `lateral` (`Phase.LATERAL`) got its first modules too —
 `lateral.smbexec`/`psexec`/`wmiexec`/`dcomexec`, displayed as the `froot
