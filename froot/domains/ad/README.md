@@ -21,7 +21,7 @@ froot/domains/ad/
     kerberos_client.py      AS-REQ/TGS-REQ primitives on impacket.krb5 (backs modules/kerberos/*)
     mssql_client.py          MssqlClient, on impacket.tds (login only — backs the `froot client mssql` shell)
     smbexec_client.py        SmbexecClient, SCMR service + admin-share output redirect (backs lateral.smbexec)
-    psexec_client.py         PsexecClient, on impacket's RemComSvc/ServiceInstall (backs lateral.psexec)
+    psexec_client.py         PsexecClient, on impacket's RemComSvc/ServiceInstall (backs lateral.psexec AND the `froot psexec` shell)
     wmiexec_client.py        WmiexecClient, Win32_Process.Create over DCOM (backs lateral.wmiexec)
     dcomexec_client.py       DcomexecClient, MMC20/ShellWindows/ShellBrowserWindow over DCOM (backs lateral.dcomexec)
   modules/
@@ -36,7 +36,7 @@ froot/domains/ad/
   cli/
     auth_flags.py          -u/-p/-H/--aes/-k/... click options
     commands.py            wires enum/rpc/kerberos/exec/.../ldap/adcs, registers via register(cli)
-    shells.py               `froot client` group (smb/ftp/rpcclient) + top-level `froot winrm`
+    shells.py               `froot client` group (smb/ftp/rpcclient) + top-level `froot winrm`/`psexec`
 ```
 
 Every AD command takes its target via `-i/--ip <addr>` or `--hostname <name>`
@@ -45,12 +45,18 @@ positional argument, and never both at once. `-H` stays reserved for
 `-H/--hash` (pass-the-hash, `auth_flags.py`), which is why the hostname
 flag has no short form. This also dropped multi-target sweeps in one
 invocation (`froot enum ldap-users ip1 ip2` no longer works) — one
-target per invocation now, matching how the `client`/`winrm` shells
-already worked.
+target per invocation now, matching how the `client`/`winrm`/`psexec`
+shells already worked.
 
-`froot client smb`/`ftp`/`rpcclient`/`mssql` and `froot winrm` aren't
-Modules — there's no single finding to produce, just an open-ended REPL —
-so they're plain click commands in `cli/shells.py`, not under `modules/`.
+`froot client smb`/`ftp`/`rpcclient`/`mssql` and `froot winrm`/`psexec`
+aren't Modules — there's no single finding to produce, just an open-ended
+REPL — so they're plain click commands in `cli/shells.py`, not under
+`modules/`. `psexec` is the interactive counterpart to the one-shot
+`lateral.psexec` Module: same `PsexecClient`/RemComSvc plumbing, but
+`open_shell()`/`send_line()`/`close_shell()` (proto/psexec_client.py) keep
+ONE service/process alive for the whole session — installing and
+uninstalling a service per typed line, the way a naive port of `exec()`
+would have, is exactly what made the first cut hang (see below).
 smb/ftp/rpcclient/mssql are grouped under one `client` command
 (`shells.py::client_group`) since they're all "connect and drive a REPL"
 protocol clients in the same genre as the real
@@ -126,6 +132,24 @@ runs the command and how output comes back:
   an admin share (`--share`, default `C$`/`ADMIN$`) and read it back over
   SMB; `psexec`'s RemComSvc streams output over its own named pipes
   instead, so it has no `--share` option.
+
+RemComSvc also creates a *stdin* pipe, and — found the hard way, live
+against GOAD — blocks internally until a client connects to it, before it
+ever runs the command or replies on the main pipe; `exec()` has nothing to
+type (one-shot), so it just connects and immediately closes that pipe,
+which is enough to unblock the service. Miss this step and the whole
+call hangs forever on the main-pipe read. `psexec_client.py`'s
+`open_shell()`/`send_line()`/`close_shell()` reuse the same
+service/pipe setup to back the real interactive `froot psexec` shell
+(cli/shells.py) — there, stdin stays open for the life of the session and
+`send_line()` writes each typed line into it, same as Impacket's own
+interactive psexec.py. A first cut of the shell read stdout/stderr by
+sleeping then polling a buffer after every line — found unusably slow
+live against GOAD, since it added a fixed delay to every single command.
+`_ShellOutputPipe` (vs. `exec()`'s buffered `_PipeReader`) fixes that by
+printing straight to stdout the instant RemCom delivers data, on its own
+background thread, fully decoupled from the input loop — exactly how
+Impacket's own `RemoteStdOutPipe`/`RemoteStdErrPipe` work.
 
 `froot/model/graph.py` (Node/Edge/GraphStore/NodeKind/INTERESTING_RIGHTS)
 stays in core, not here — it's the shared attack-graph store both domains

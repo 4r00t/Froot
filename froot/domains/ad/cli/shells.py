@@ -4,13 +4,21 @@ rpcclient-style), `froot client mssql` (Impacket mssqlclient-style) —
 grouped under one `client` command group since they're all "connect
 somewhere and drive a REPL" tools, the same genre as the real
 smbclient/ftp/rpcclient/mssqlclient binaries — and `froot winrm`
-(evil-winrm-style), kept top-level since it's a remote-exec shell, not a
-protocol client in that sense. Unlike the rest of the AD CLI, none of
-these are Modules — there's no single `run()`/finding to produce, just a
-REPL that keeps issuing operator-typed actions against one open connection
-— so they live here as plain click commands, wired into
-`cli/commands.py::register()` the same way the `ldap`/`adcs` utility groups
-are.
+(evil-winrm-style)/`froot psexec` (impacket-psexec-style), both kept
+top-level since they're remote-exec shells, not protocol clients in that
+sense. Unlike the rest of the AD CLI, none of these are Modules — there's
+no single `run()`/finding to produce, just a REPL that keeps issuing
+operator-typed actions against one open connection — so they live here as
+plain click commands, wired into `cli/commands.py::register()` the same
+way the `ldap`/`adcs` utility groups are.
+
+`psexec` is the interactive counterpart to the one-shot `lateral.psexec`
+Module (`modules/lateral/psexec.py`) — same RemComSvc plumbing
+(`proto/psexec_client.py`), but `open_shell()`/`send_line()`/
+`close_shell()` keep ONE service/process alive for the whole session
+instead of installing-and-uninstalling per command, exactly how Impacket's
+own interactive psexec.py works (vs. its own one-shot invocation with a
+command on the CLI).
 
 `mssql` is the one exception to "we write our own REPL" (see smb/ftp/
 rpcclient below): Impacket's own `examples.mssqlshell.SQLSHELL` is already
@@ -35,6 +43,7 @@ from froot.domains.ad.cli.auth_flags import auth_options, build_auth
 from froot.domains.ad.proto.auth import AuthError
 from froot.domains.ad.proto.ftp_client import FtpClient, FtpError
 from froot.domains.ad.proto.mssql_client import MssqlClient, MssqlError
+from froot.domains.ad.proto.psexec_client import PsexecClient, PsexecError
 from froot.domains.ad.proto.rpc_client import RpcClient, RpcError
 from froot.domains.ad.proto.smb_client import SmbClient, SmbError
 from froot.domains.ad.proto.winrm_client import WinrmClient, WinrmError
@@ -287,6 +296,76 @@ def winrm_shell(ctx, target_ip, target_hostname, port, use_ssl, username, passwo
     click.secho(f"[*] Connected to {target} as {auth.principal}", fg="green")
     try:
         _run_winrm_shell(client, target)
+    finally:
+        client.close()
+
+
+def _run_psexec_shell(client: PsexecClient, target: str) -> None:
+    # No sleep-then-poll here (a first cut did, and it was unusably slow):
+    # PsexecClient's stdout/stderr printer threads write straight to
+    # stdout the instant RemCom delivers data, fully decoupled from this
+    # loop — exactly how Impacket's own interactive psexec.py works. The
+    # prompt is empty on purpose, same reason the reference tool's own
+    # RemoteShell sets its prompt to a near-invisible '\x08': what the
+    # operator should see is cmd.exe's own streamed-back prompt
+    # (`C:\...>`), not a second synthetic one on top of it.
+    client.open_shell()
+    click.secho(f"[*] psexec-style shell on {target} — type 'exit' to quit.", fg="green")
+
+    while True:
+        try:
+            line = click.prompt("", prompt_suffix="")
+        except (EOFError, click.exceptions.Abort):
+            break
+        line = line.strip()
+        if not line:
+            continue
+        if line.lower() in ("exit", "quit"):
+            break
+        client.send_line(line)
+
+    result = client.close_shell()
+    click.echo(f"[*] shell closed (errorCode={result.error_code}, returnCode={result.return_code})")
+
+
+@click.command("psexec")
+@target_option
+@click.option("--service-name", default=None, help="service name to use (default: random)")
+@auth_options
+@click.pass_context
+def psexec_shell(ctx, target_ip, target_hostname, service_name, username, password, ask_pass, nt_hash,
+                  aes_key, domain, dc_ip, kerberos, local_auth, no_pass):
+    """froot psexec -i ip|--hostname name -u user -p pass — interactive remote-exec shell (impacket-psexec-style,
+    runs cmd.exe as SYSTEM via a transient RemComSvc service)."""
+    state: CliState = ctx.obj
+    target = resolve_target(target_ip, target_hostname)
+    require_scope(state).check(target)
+    try:
+        auth = build_auth(
+            username=username, password=password, ask_pass=ask_pass, nt_hash=nt_hash, aes_key=aes_key,
+            domain=domain, dc_ip=dc_ip, kerberos=kerberos, local_auth=local_auth, no_pass=no_pass,
+        )
+    except AuthError as exc:
+        raise click.ClickException(str(exc))
+    auth.register_with_store(state.store, source_module="psexec.shell")
+
+    click.secho(
+        f"\n[!] Opening an interactive remote-execution shell on {target} as SYSTEM — every command runs "
+        f"until you type 'exit'.", err=True,
+    )
+
+    client = PsexecClient(target, auth, service_name=service_name)
+    try:
+        client.connect()
+    except PsexecError as exc:
+        raise click.ClickException(str(exc))
+
+    _audit(state, "psexec.shell", ("T1021.002", "T1569.002"), target, {}, "session-opened")
+    click.secho(f"[*] Connected to {target} as {auth.principal} (service will run as SYSTEM)", fg="green")
+    try:
+        _run_psexec_shell(client, target)
+    except PsexecError as exc:
+        raise click.ClickException(str(exc))
     finally:
         client.close()
 

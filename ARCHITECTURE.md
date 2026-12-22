@@ -29,7 +29,8 @@ dependency, not the file count:
 - **`froot/domains/ad/`** — yours. Auth, LDAP/SMB/RPC/Kerberos clients,
   every AD module, the BloodHound CE export pipeline, AD's CLI groups
   (`enum`/`rpc`/`kerberos`/`exec`/`ldap`/`adcs`) plus the `client` group
-  (`smb`/`ftp`/`rpcclient`/`mssql`) and top-level `winrm` interactive shells.
+  (`smb`/`ftp`/`rpcclient`/`mssql`) and top-level `winrm`/`psexec`
+  interactive shells.
   (`rpc`/`kerberos`/`exec` are display names only — still built from the
   shared core `Phase.ACCESS`/`Phase.CREDACCESS`/`Phase.LATERAL` enums, see
   `domains/ad/README.md`.)

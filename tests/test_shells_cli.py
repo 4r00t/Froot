@@ -164,6 +164,46 @@ def test_winrm_shell_suppresses_progress_only_clixml_noise(tmp_path, monkeypatch
     assert "Preparing modules" not in result.output
 
 
+def test_psexec_shell_opens_sends_a_line_and_closes(tmp_path, monkeypatch):
+    """Output printing is PsexecClient's own job now (background threads
+    writing straight to stdout — see test_psexec_client.py), not
+    something the CLI loop polls for, so this only checks the call
+    sequence: open, one send_line per typed command, close on 'exit'."""
+    monkeypatch.chdir(tmp_path)
+    eng_path = _engagement_file(tmp_path)
+
+    from froot.domains.ad.proto.psexec_client import ExecResult
+
+    with patch("froot.domains.ad.cli.shells.PsexecClient") as mock_cls:
+        instance = mock_cls.return_value
+        instance.connect.return_value = instance
+        instance.close_shell.return_value = ExecResult(output="", error_code=0, return_code=0)
+
+        result = CliRunner().invoke(cli, [
+            "-e", str(eng_path), "psexec", "-i", DC, "-d", "lab.local", "-u", "op", "-p", "x",
+        ], input="whoami\nexit\n")
+
+    assert result.exit_code == 0, result.output
+    assert "shell closed" in result.output
+    instance.open_shell.assert_called_once()
+    instance.send_line.assert_called_once_with("whoami")
+    instance.close_shell.assert_called_once()
+    instance.close.assert_called_once()
+
+
+def test_psexec_shell_refuses_out_of_scope_target_without_connecting(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    eng_path = _engagement_file(tmp_path)
+
+    with patch("froot.domains.ad.cli.shells.PsexecClient") as mock_cls:
+        result = CliRunner().invoke(cli, [
+            "-e", str(eng_path), "psexec", "-i", "not-in-scope.evil.com", "-d", "lab.local", "-u", "op", "-p", "x",
+        ])
+
+    assert result.exit_code != 0
+    mock_cls.assert_not_called()
+
+
 def test_ftp_shell_lists_and_downloads(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     eng_path = _engagement_file(tmp_path)
