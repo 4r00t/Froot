@@ -24,10 +24,11 @@ froot/domains/ad/
     psexec_client.py         PsexecClient, on impacket's RemComSvc/ServiceInstall (backs lateral.psexec AND the `froot psexec` shell)
     wmiexec_client.py        WmiexecClient, Win32_Process.Create over DCOM (backs lateral.wmiexec)
     dcomexec_client.py       DcomexecClient, MMC20/ShellWindows/ShellBrowserWindow over DCOM (backs lateral.dcomexec)
+    ticketer.py              Ticketer/ForgedTicket/save_ticket — golden/silver/diamond ticket forging (backs kerberos.ticketer)
   modules/
     enum/ldap_users.py, ldap_groups.py, ldap_computers.py, smb_shares.py, ftp_shares.py, lookup_sid.py
     rpc/set_password.py, add_group_member.py, owner_edit.py
-    kerberos/as_reproasting.py, kerberoasting.py, password_spray.py, get_tgt.py
+    kerberos/as_reproasting.py, kerberoasting.py, password_spray.py, get_tgt.py, get_st.py, ticketer.py
     lateral/smbexec.py, psexec.py, wmiexec.py, dcomexec.py
   model/
     bh_acl.py              entrytype-aware ACE decoder (enum collect-bloodhound)
@@ -98,11 +99,13 @@ is still a reserved `Phase` value with no AD modules registered yet — add a
 module under `modules/<phase>/` and list the phase in `cli/commands.py`'s
 `MODULE_PHASES` to bring one back. `cred` (`Phase.CREDACCESS`) got its
 first modules — `kerberos.as-reproasting`, `kerberos.kerberoasting`,
-`kerberos.password-spray`, `kerberos.get-tgt` — all raw Kerberos AS-REQ
-techniques, displayed as the `froot kerberos` group (not "roasting": that
-stopped fitting once password-spray, which produces no crackable ticket,
-joined the two roast modules — see `PHASE_GROUP_NAMES`). `enum.lookup-sid`
-(brute-forces RIDs over LSAT, mirrors Impacket's lookupsid.py) uses
+`kerberos.password-spray`, `kerberos.get-tgt`, `kerberos.get-st`,
+`kerberos.ticketer` — all raw Kerberos AS-REQ/TGS-REQ (or, for ticketer,
+pure local crypto) techniques, displayed as the `froot kerberos` group
+(not "roasting": that stopped fitting once password-spray, which
+produces no crackable ticket, joined the two roast modules — see
+`PHASE_GROUP_NAMES`). `enum.lookup-sid` (brute-forces RIDs over LSAT,
+mirrors Impacket's lookupsid.py) uses
 `RpcClient.account_domain_sid()`/`lookup_sids()` (proto/rpc_client.py) the
 same way the `rpcclient` shell does.
 
@@ -114,6 +117,45 @@ ccache file (`kerberos_client.get_tgt()`/`save_ccache()`) ready for
 support, unlike getTGT.py itself — that would need a certificate-handling
 story this project doesn't have yet. READ_ONLY: nothing is written to
 AD, only the local ccache file.
+
+`kerberos.get-st` (mirrors Impacket's getST.py) requests a Service Ticket
+for `--spn`, or — with `--impersonate` — performs S4U2Self then S4U2Proxy
+to abuse constrained delegation: it impersonates `--impersonate` to
+itself, then trades that for a ticket to `--spn` *as* that user, which
+only succeeds if the account authenticating here actually holds
+constrained-delegation rights to `--spn` (the KDC refuses it otherwise —
+`KDC_ERR_BADOPTION` means no delegation rights, `KDC_ERR_S_PRINCIPAL_
+UNKNOWN` means `--impersonate` doesn't exist). `--self` stops after
+S4U2Self (a ticket to yourself, impersonating someone else — not yet
+usable against `--spn`). Builds the TGS-REQ/S4U padata by hand
+(`kerberos_client._s4u2self()`/`_s4u2proxy()`) since nothing in this
+impacket version exposes S4U as a reusable function the way
+`getKerberosTGS()` exists for a plain TGS-REQ. getST.py's DMSA/U2U/
+`-additional-ticket`/`-altservice`/`-force-forwardable`/`-renew` flags
+aren't implemented — niche delegation/legacy-crypto-bypass scenarios out
+of scope for this first pass. READ_ONLY, same reasoning as get-tgt.
+
+`kerberos.ticketer` (mirrors Impacket's ticketer.py) forges a golden
+ticket (a TGT, from the krbtgt account's own NT hash/AES key —
+`--key-nthash`/`--key-aes`) or, with `--spn`, a silver ticket (a Service
+Ticket for that SPN, from the target service account's own secret
+instead). Either way it's a real, valid-looking PAC-bearing ticket built
+entirely with local crypto (`proto/ticketer.py`'s `Ticketer`, porting
+ticketer.py's PAC-construction/signing pipeline almost line for line —
+`pac.sign_pac()` does the actual signature computation) — no traffic to
+the KDC at all unless `--request` is also given, which fetches a real
+template TGT/TGS first (needing a legitimate `-u`/`-p` or `-H`) and
+customizes only its PAC: a *diamond* ticket, stealthier since every other
+field matches something the KDC actually issued, including preserving
+the real PAC_REQUESTOR/PAC_ATTRIBUTES fields where a fully-patched KDC
+(KB5008380/KB5020009) would otherwise reject a forged one with
+`KDC_ERR_TGT_REVOKED`. `--groups`/`--extra-sid`/`--user-id` control the
+forged PAC's group membership and RID. Not implemented: ticketer.py's
+`-impersonate` (Sapphire ticket — S4U2Self+U2U PAC extraction/
+re-signing, a materially different and much more involved attack) and
+its `-keytab`/`-extra-pac` conveniences. READ_ONLY, same reasoning as
+get-tgt/get-st — forging writes nothing to AD, and `--request` only ever
+requests a ticket, never modifies one.
 
 `lateral` (`Phase.LATERAL`) got its first modules too —
 `lateral.smbexec`/`psexec`/`wmiexec`/`dcomexec`, displayed as the `froot
