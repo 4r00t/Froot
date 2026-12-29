@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/froot-core", "crates/froot-testkit"]
+members = ["crates/froot-core", "crates/froot-net", "crates/froot-testkit"]
 
 [workspace.package]
 version = "0.1.0"
