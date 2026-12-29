@@ -1,0 +1,20 @@
+[package]
+name = "froot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "froot"
+path = "src/main.rs"
+
+[dependencies]
+froot-cli = { path = "../froot-cli" }
+
+[dev-dependencies]
+assert_cmd.workspace = true
+froot-core = { path = "../froot-core" }
+froot-testkit = { path = "../froot-testkit" }
+predicates.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
