@@ -1,7 +1,7 @@
 use roxmltree::Node;
 
 use crate::error::NetError;
-use crate::model::{Host, Port, ScanResult, Service};
+use crate::model::{Host, Port, ScanResult, Script, Service};
 
 pub fn parse_nmap_xml(xml: &str) -> Result<ScanResult, NetError> {
     let options = roxmltree::ParsingOptions {
@@ -35,10 +35,12 @@ pub fn parse_nmap_xml(xml: &str) -> Result<ScanResult, NetError> {
             Some(ports_node) => parse_ports(ports_node)?,
             None => Vec::new(),
         };
+        let scripts = host_scripts(host_node);
         hosts.push(Host {
             address,
             hostnames,
             ports,
+            scripts,
         });
     }
 
@@ -68,7 +70,9 @@ fn non_empty(value: Option<&str>) -> Option<String> {
 fn host_address(host_node: Node<'_, '_>) -> Option<String> {
     let mut fallback = None;
     for address in element_children(host_node, "address") {
-        let addr = address.attribute("addr")?;
+        let Some(addr) = address.attribute("addr") else {
+            continue;
+        };
         let addr_type = address.attribute("addrtype").unwrap_or("");
         if addr_type == "ipv4" || addr_type == "ipv6" {
             return Some(addr.to_string());
@@ -114,12 +118,30 @@ fn parse_ports(ports_node: Node<'_, '_>) -> Result<Vec<Port>, NetError> {
                 version: non_empty(service_node.attribute("version")),
                 extrainfo: non_empty(service_node.attribute("extrainfo")),
             });
+        let scripts = element_children(port_node, "script")
+            .filter_map(parse_script)
+            .collect();
         ports.push(Port {
             protocol,
             port,
             state,
             service,
+            scripts,
         });
     }
     Ok(ports)
+}
+
+fn host_scripts(host_node: Node<'_, '_>) -> Vec<Script> {
+    let mut scripts = Vec::new();
+    for hostscript in element_children(host_node, "hostscript") {
+        scripts.extend(element_children(hostscript, "script").filter_map(parse_script));
+    }
+    scripts
+}
+
+fn parse_script(node: Node<'_, '_>) -> Option<Script> {
+    let id = node.attribute("id")?.to_string();
+    let output = node.attribute("output").unwrap_or("").to_string();
+    Some(Script { id, output })
 }

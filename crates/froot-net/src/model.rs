@@ -22,6 +22,8 @@ pub struct Host {
     pub hostnames: Vec<String>,
     #[serde(default)]
     pub ports: Vec<Port>,
+    #[serde(default)]
+    pub scripts: Vec<Script>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -31,6 +33,16 @@ pub struct Port {
     pub state: String,
     #[serde(default)]
     pub service: Option<Service>,
+    #[serde(default)]
+    pub scripts: Vec<Script>,
+}
+
+/// One NSE script result emitted by nmap (`-sC` / `--script`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Script {
+    pub id: String,
+    #[serde(default)]
+    pub output: String,
 }
 
 impl Port {

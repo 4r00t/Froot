@@ -6,6 +6,9 @@ pub enum NetError {
     #[error("failed to parse nmap XML: {0}")]
     Parse(String),
 
+    #[error("nmap argument '{0}' is not allowed; Froot controls nmap XML output (-oX -)")]
+    InvalidArgs(String),
+
     #[error("nmap not found ({0}); install nmap or pass --nmap-path")]
     NmapNotFound(String),
 

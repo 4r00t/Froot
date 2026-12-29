@@ -13,7 +13,7 @@ use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches};
 use froot_core::CoreError;
 
-pub use commands::{Cli, Commands, CoreCommand, NetCommand, NetScanArgs};
+pub use commands::{Cli, Commands, CoreCommand, NetScanArgs};
 pub use opts::GlobalOpts;
 
 pub fn run(bin_name: &'static str) -> ExitCode {
@@ -42,15 +42,16 @@ pub fn run(bin_name: &'static str) -> ExitCode {
 }
 
 pub fn execute(cli: Cli) -> Result<()> {
-    let Cli { global, command } = cli;
+    let Cli {
+        mut global,
+        command,
+    } = cli;
     match command {
         Commands::Core { command } => match command {
             CoreCommand::Doctor => core_cmd::run_doctor(&global),
             CoreCommand::Demo => core_cmd::run_demo(&global),
         },
-        Commands::Net { command } => match command {
-            NetCommand::Scan(args) => net_cmd::run_scan(&global, args),
-        },
+        Commands::Netscan(mut args) => net_cmd::run_netscan(&mut global, &mut args),
     }
 }
 

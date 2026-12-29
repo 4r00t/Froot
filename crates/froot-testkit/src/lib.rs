@@ -18,12 +18,16 @@ pub const NMAP_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
       <port protocol="tcp" portid="80">
         <state state="open" reason="syn-ack" reason_ttl="64"/>
         <service name="http" product="nginx" version="1.18.0" extrainfo="" method="probed" conf="10"/>
+        <script id="http-title" output="Example App"/>
       </port>
       <port protocol="tcp" portid="443">
         <state state="filtered" reason="no-response" reason_ttl="0"/>
         <service name="https" method="table" conf="3"/>
       </port>
     </ports>
+    <hostscript>
+      <script id="smb-os-discovery" output="OS: Linux 6.1"/>
+    </hostscript>
   </host>
 </nmaprun>
 "#;

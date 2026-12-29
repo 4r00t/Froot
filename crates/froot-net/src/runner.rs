@@ -11,8 +11,8 @@ use crate::parser::parse_nmap_xml;
 #[derive(Debug, Clone)]
 pub struct NmapOptions {
     pub target: String,
-    pub ports: Option<String>,
-    pub service_detection: bool,
+    /// Raw nmap options passed through verbatim (for example `["-sV", "-sC", "-Pn"]`).
+    pub extra_args: Vec<String>,
     pub timeout_secs: u64,
     pub nmap_path: Option<PathBuf>,
 }
@@ -21,25 +21,26 @@ impl Default for NmapOptions {
     fn default() -> Self {
         Self {
             target: String::new(),
-            ports: None,
-            service_detection: false,
+            extra_args: Vec::new(),
             timeout_secs: 300,
             nmap_path: None,
         }
     }
 }
 
-pub fn build_args(options: &NmapOptions) -> Vec<String> {
-    let mut args = vec!["-oX".to_string(), "-".to_string()];
-    if options.service_detection {
-        args.push("-sV".to_string());
-    }
-    if let Some(ports) = &options.ports {
-        if !ports.trim().is_empty() {
-            args.push("-p".to_string());
-            args.push(ports.trim().to_string());
+/// Reject nmap arguments that would conflict with Froot's own XML output handling.
+pub fn validate_args(args: &[String]) -> Result<(), NetError> {
+    for arg in args {
+        if arg == "--" || arg.starts_with("-o") {
+            return Err(NetError::InvalidArgs(arg.clone()));
         }
     }
+    Ok(())
+}
+
+pub fn build_args(options: &NmapOptions) -> Vec<String> {
+    let mut args = vec!["-oX".to_string(), "-".to_string()];
+    args.extend(options.extra_args.iter().cloned());
     args.push("--".to_string());
     args.push(options.target.clone());
     args
@@ -61,6 +62,7 @@ pub fn command_preview(options: &NmapOptions) -> String {
 }
 
 pub async fn run_nmap(options: &NmapOptions) -> Result<ScanResult, NetError> {
+    validate_args(&options.extra_args)?;
     let program = nmap_program(options);
     let child = Command::new(program)
         .args(build_args(options))

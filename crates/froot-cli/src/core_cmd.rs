@@ -92,14 +92,14 @@ pub fn run_doctor(global: &GlobalOpts) -> anyhow::Result<()> {
         }
         Ok(output) => {
             let msg = format!(
-                "nmap --version failed ({}); net scan may not work",
+                "nmap --version failed ({}); netscan may not work",
                 output.status
             );
             warnings.push(msg.clone());
             checks.push(json!({"name": "nmap", "status": "warn", "detail": msg}));
         }
         Err(err) => {
-            let msg = "nmap not found in PATH; install nmap before running 'net scan'".to_string();
+            let msg = "nmap not found in PATH; install nmap before running 'netscan'".to_string();
             warnings.push(msg.clone());
             checks.push(
                 json!({"name": "nmap", "status": "warn", "detail": format!("{msg} ({err})")}),
@@ -193,6 +193,7 @@ impl Module for DemoModule {
             }],
             edges: Vec::new(),
             data: json!({"demo": true}),
+            suggestions: Vec::new(),
         })
     }
 

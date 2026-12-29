@@ -11,7 +11,7 @@ binaries.
 | Crate | Purpose |
 |---|---|
 | `crates/froot-core` | Module contract, registry, engine, findings, audit JSONL log, SQLite graph store, credential store (redacted), text/JSON/markdown output |
-| `crates/froot-net` | nmap runner (`nmap -oX -`), XML parser, host/port/service model, `net.scan` module |
+| `crates/froot-net` | nmap runner (`nmap -oX -`), XML/NSE parser, host/port/service/script model, `netscan` module, safe HTTP follow probes |
 | `crates/froot-cli` | clap command definitions, shared global flags, structured help, `core` and `net` commands |
 | `crates/froot` | `froot` binary (full tool; future AD domain plugs in here) |
 | `crates/froot-web-cli` | Standalone `froot-web` binary (core + net only; no AD dependency) |
@@ -70,14 +70,17 @@ Install nmap first if needed (`sudo apt-get install -y nmap`). Then:
 
 ```bash
 # Dry run works even without nmap and shows the exact nmap command
-./target/debug/froot --dry-run net scan 127.0.0.1 --ports 22,80,443 --service
+./target/debug/froot --dry-run netscan 127.0.0.1 -sV -sC -Pn -p 22,80,443
 
-# Real scan (read-only)
-./target/debug/froot net scan 127.0.0.1 --ports 22,80,443 --service
+# Real scan (read-only); nmap flags are passed through verbatim
+./target/debug/froot netscan 127.0.0.1 -sV -sC -Pn -p 22,80,443
+
+# Probe discovered HTTP/HTTPS services after the scan and show suggestions
+./target/debug/froot netscan 127.0.0.1 -sV -sC -Pn --follow
 
 # JSON output to a file
 ./target/debug/froot --format json --output /tmp/scan.json \
-  net scan 127.0.0.1 --ports 1-1024
+  netscan 127.0.0.1 -p 1-1024
 ```
 
 Expected: summary with scanned host count and open ports; host/port/service
@@ -88,7 +91,7 @@ Optional local test target with Docker:
 
 ```bash
 docker run --rm -d -p 8080:80 --name froot-http nginx
-./target/debug/froot net scan 127.0.0.1 --ports 8080 --service
+./target/debug/froot netscan 127.0.0.1 -sV -p 8080 --follow
 docker rm -f froot-http
 ```
 
@@ -96,7 +99,7 @@ docker rm -f froot-http
 
 ```bash
 ./target/debug/froot --help
-./target/debug/froot net scan --help
+./target/debug/froot netscan --help
 ./target/debug/froot core doctor --help
 ./target/debug/froot-web --help
 ```

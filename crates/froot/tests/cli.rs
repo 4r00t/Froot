@@ -95,7 +95,7 @@ fn core_demo_can_disable_state_files() {
 }
 
 #[test]
-fn net_scan_uses_fake_nmap_and_persists_graph() {
+fn netscan_uses_fake_nmap_and_persists_graph_and_findings() {
     let dir = tempdir().unwrap();
     let work = tempdir().unwrap();
     let nmap = fake_nmap(work.path());
@@ -106,11 +106,12 @@ fn net_scan_uses_fake_nmap_and_persists_graph() {
             dir.path().to_str().unwrap(),
             "--format",
             "json",
-            "net",
-            "scan",
+            "netscan",
             "10.0.0.5",
-            "--service",
-            "--ports",
+            "-sV",
+            "-sC",
+            "-Pn",
+            "-p",
             "22,80,443",
             "--nmap-path",
             nmap.to_str().unwrap(),
@@ -122,12 +123,25 @@ fn net_scan_uses_fake_nmap_and_persists_graph() {
         .clone();
 
     let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(report["module_id"], "net.scan");
+    assert_eq!(report["module_id"], "netscan");
     assert_eq!(report["result"]["data"]["hosts"][0]["address"], "10.0.0.5");
     assert_eq!(
         report["result"]["data"]["hosts"][0]["ports"][1]["service"]["product"],
         "nginx"
     );
+    assert_eq!(report["result"]["findings"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        report["result"]["data"]["hosts"][0]["ports"][1]["scripts"][0]["id"],
+        "http-title"
+    );
+    let suggestions = report["result"]["suggestions"].as_array().unwrap();
+    assert!(suggestions.iter().any(|value| {
+        let text = value.as_str().unwrap_or("");
+        text.contains("http://10.0.0.5/") && text.contains("--follow")
+    }));
+    assert!(suggestions
+        .iter()
+        .any(|value| value.as_str().unwrap_or("").contains("22/tcp")));
 
     let graph = GraphStore::open(&dir.path().join("graph.db")).unwrap();
     let (nodes, edges) = graph.counts().unwrap();
@@ -137,12 +151,12 @@ fn net_scan_uses_fake_nmap_and_persists_graph() {
 
     let audit = fs::read_to_string(dir.path().join("audit.jsonl")).unwrap();
     let line: serde_json::Value = serde_json::from_str(audit.lines().next().unwrap()).unwrap();
-    assert_eq!(line["module_id"], "net.scan");
-    assert_eq!(line["findings"], 0);
+    assert_eq!(line["module_id"], "netscan");
+    assert_eq!(line["findings"], 4);
 }
 
 #[test]
-fn net_scan_dry_run_does_not_invoke_nmap() {
+fn netscan_dry_run_does_not_invoke_nmap() {
     let dir = tempdir().unwrap();
     let work = tempdir().unwrap();
     let marker = work.path().join("invoked");
@@ -157,15 +171,18 @@ fn net_scan_dry_run_does_not_invoke_nmap() {
             "--state-dir",
             dir.path().to_str().unwrap(),
             "--dry-run",
-            "net",
-            "scan",
+            "netscan",
             "10.0.0.5",
+            "-sV",
+            "-sC",
+            "-Pn",
             "--nmap-path",
             script.to_str().unwrap(),
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("would run nmap"));
+        .stdout(predicate::str::contains("would run nmap"))
+        .stdout(predicate::str::contains("-sV -sC -Pn -- 10.0.0.5"));
     assert!(!marker.exists());
 
     let graph = GraphStore::open(&dir.path().join("graph.db")).unwrap();
@@ -176,15 +193,14 @@ fn net_scan_dry_run_does_not_invoke_nmap() {
 }
 
 #[test]
-fn net_scan_missing_nmap_gives_actionable_error() {
+fn netscan_missing_nmap_gives_actionable_error() {
     let dir = tempdir().unwrap();
     let missing = dir.path().join("no-such-nmap");
     froot()
         .args([
             "--state-dir",
             dir.path().to_str().unwrap(),
-            "net",
-            "scan",
+            "netscan",
             "10.0.0.5",
             "--nmap-path",
             missing.to_str().unwrap(),
@@ -197,22 +213,46 @@ fn net_scan_missing_nmap_gives_actionable_error() {
 }
 
 #[test]
+fn netscan_rejects_nmap_output_flags() {
+    let dir = tempdir().unwrap();
+    let work = tempdir().unwrap();
+    let nmap = fake_nmap(work.path());
+    froot()
+        .args([
+            "--state-dir",
+            dir.path().to_str().unwrap(),
+            "netscan",
+            "10.0.0.5",
+            "-oX",
+            "/tmp/evil.xml",
+            "--nmap-path",
+            nmap.to_str().unwrap(),
+        ])
+        .assert()
+        .failure()
+        .code(1)
+        .stderr(predicate::str::contains("not allowed"));
+}
+
+#[test]
 fn help_is_structured_and_informative() {
     froot()
         .arg("--help")
         .assert()
         .success()
         .stdout(predicate::str::contains("core"))
-        .stdout(predicate::str::contains("net"));
+        .stdout(predicate::str::contains("netscan"));
 
     froot()
-        .args(["net", "scan", "--help"])
+        .args(["netscan", "--help"])
         .assert()
         .success()
         .stdout(predicate::str::contains("Usage:"))
         .stdout(predicate::str::contains("Examples:"))
         .stdout(predicate::str::contains("Safety:"))
         .stdout(predicate::str::contains("Exit codes:"))
-        .stdout(predicate::str::contains("--ports"))
-        .stdout(predicate::str::contains("--service"));
+        .stdout(predicate::str::contains("-sV"))
+        .stdout(predicate::str::contains("-sC"))
+        .stdout(predicate::str::contains("-Pn"))
+        .stdout(predicate::str::contains("--follow"));
 }

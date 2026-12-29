@@ -77,6 +77,8 @@ pub struct ModuleResult {
     pub edges: Vec<Edge>,
     #[serde(default)]
     pub data: serde_json::Value,
+    #[serde(default)]
+    pub suggestions: Vec<String>,
 }
 
 impl ModuleResult {
@@ -87,6 +89,7 @@ impl ModuleResult {
             nodes: Vec::new(),
             edges: Vec::new(),
             data: serde_json::Value::Null,
+            suggestions: Vec::new(),
         }
     }
 }

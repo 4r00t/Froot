@@ -71,6 +71,7 @@ impl Module for CountingModule {
             }],
             edges: vec![],
             data: json!({"ok": true}),
+            suggestions: vec!["next step".to_string()],
         })
     }
 
@@ -223,15 +224,20 @@ fn output_renderers_include_report_details() {
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed["module_id"], "test.module");
     assert_eq!(parsed["result"]["findings"][0]["title"], "Test finding");
+    assert_eq!(parsed["result"]["suggestions"][0], "next step");
 
     let text = render_report(&report, OutputFormat::Text).unwrap();
     assert!(text.contains("app.lab.local"));
     assert!(text.contains("ran on app.lab.local"));
     assert!(text.contains("Test finding"));
+    assert!(text.contains("Suggestions:"));
+    assert!(text.contains("next step"));
 
     let md = render_report(&report, OutputFormat::Markdown).unwrap();
     assert!(md.contains("# "));
     assert!(md.contains("Test finding"));
+    assert!(md.contains("## Suggestions"));
+    assert!(md.contains("next step"));
 
     assert_eq!("json".parse::<OutputFormat>().unwrap(), OutputFormat::Json);
     assert!("bogus".parse::<OutputFormat>().is_err());

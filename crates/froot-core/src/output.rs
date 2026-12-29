@@ -67,6 +67,13 @@ fn render_text(report: &RunReport) -> String {
         }
     }
 
+    if !report.result.suggestions.is_empty() {
+        out.push_str("\nSuggestions:\n");
+        for suggestion in &report.result.suggestions {
+            out.push_str(&format!("  - {suggestion}\n"));
+        }
+    }
+
     out.push_str(&format!(
         "\nGraph: {} node(s), {} edge(s)\n",
         report.result.nodes.len(),
@@ -95,6 +102,16 @@ fn render_markdown(report: &RunReport) -> String {
             if let Some(evidence) = &finding.evidence {
                 out.push_str(&format!("  - Evidence: `{evidence}`\n"));
             }
+        }
+        out.push('\n');
+    }
+
+    out.push_str("## Suggestions\n\n");
+    if report.result.suggestions.is_empty() {
+        out.push_str("None.\n\n");
+    } else {
+        for suggestion in &report.result.suggestions {
+            out.push_str(&format!("- {suggestion}\n"));
         }
         out.push('\n');
     }

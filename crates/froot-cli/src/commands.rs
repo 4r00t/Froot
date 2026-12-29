@@ -8,7 +8,8 @@ const TOP_AFTER_HELP: &str = "\
 Examples:
   froot core doctor
   froot core demo
-  froot net scan 10.0.0.5 --service
+  froot netscan 10.0.0.5 -sV -sC -Pn
+  froot netscan 10.0.0.5 --follow --dry-run
 
 Exit codes:
   0  success
@@ -45,11 +46,40 @@ pub enum Commands {
         command: CoreCommand,
     },
 
-    /// Network scanning domain (nmap-backed)
-    Net {
-        #[command(subcommand)]
-        command: NetCommand,
-    },
+    /// Scan a host with nmap, parse findings, and suggest next steps
+    #[command(
+        name = "netscan",
+        long_about = "Run nmap against a host, parse open ports, services, and NSE script output, \
+write graph nodes, report findings and next-step suggestions, and optionally probe discovered \
+HTTP/HTTPS services with --follow. Nmap options are passed through verbatim: -sV, -sC, -Pn, \
+-p, --script, -A, and so on.",
+        after_long_help = "\
+Examples:
+  froot netscan 10.0.0.5
+  froot netscan 10.0.0.5 -sV -sC -Pn
+  froot netscan app.lab.local -p 80,443,8000-8100 -sV
+  froot netscan 10.0.0.5 -sV -sC -Pn --follow
+  froot netscan 10.0.0.5 -sV --dry-run
+  froot --format json --state-dir /tmp/froot netscan 10.0.0.5 -sV -sC
+
+Nmap options:
+  Options after TARGET are passed directly to nmap (-sV, -sC, -Pn, -p, --script, ...).
+  Froot always adds '-oX -' and terminates with '--' before TARGET.
+  Output options (-oX, -oN, -oG, -oA, -oS) and '--' are rejected.
+  Use --dry-run to print the exact nmap command without running it.
+
+Safety:
+  Impact: READ_ONLY (nmap discovery plus optional HTTP GET probes with --follow)
+  NSE scripts (-sC, --script) are noisier and may be slower.
+  Every run writes one audit record and graph nodes under .froot/ unless disabled.
+
+Exit codes:
+  0  scan completed
+  1  nmap failed, was not found, or an argument was rejected
+  2  invalid command line
+  3  confirmation required (not used by this read-only command)"
+    )]
+    Netscan(NetScanArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -94,43 +124,18 @@ Exit codes:
     Demo,
 }
 
-#[derive(Debug, Subcommand)]
-pub enum NetCommand {
-    /// Scan a host for open ports and services using nmap
-    #[command(
-        long_about = "Run nmap against a host, parse its XML output, print a summary, and write \
-host, port, and service nodes into the shared attack graph.",
-        after_long_help = "\
-Examples:
-  froot net scan 10.0.0.5
-  froot net scan app.lab.local --ports 80,443,8000-8100 --service
-  froot net scan 10.0.0.5 --dry-run
-
-Safety:
-  Impact: READ_ONLY (nmap port/service discovery only)
-  Every run writes one audit record and graph nodes under .froot/ unless disabled.
-
-Exit codes:
-  0  scan completed
-  1  nmap failed or was not found
-  2  invalid command line
-  3  confirmation required (not used by this read-only command)"
-    )]
-    Scan(NetScanArgs),
-}
-
 #[derive(Debug, Args)]
 pub struct NetScanArgs {
     /// Host name or IP address to scan
     pub target: String,
 
-    /// Ports or ranges passed to nmap -p (for example 80,443,8000-8100)
-    #[arg(long, short = 'p', value_name = "LIST")]
-    pub ports: Option<String>,
+    /// Nmap options passed through verbatim (for example -sV -sC -Pn -p 80,443)
+    #[arg(allow_hyphen_values = true, num_args = 0.., value_name = "NMAP_ARGS")]
+    pub nmap_args: Vec<String>,
 
-    /// Enable nmap service/version detection (-sV)
+    /// After scanning, safely HTTP-probe discovered HTTP/HTTPS services
     #[arg(long)]
-    pub service: bool,
+    pub follow: bool,
 
     /// Abort the scan after this many seconds
     #[arg(long, default_value_t = 300, value_name = "SECS")]
