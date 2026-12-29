@@ -72,6 +72,7 @@ impl Module for CountingModule {
             edges: vec![],
             data: json!({"ok": true}),
             suggestions: vec!["next step".to_string()],
+            sections: vec![],
         })
     }
 

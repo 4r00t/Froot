@@ -80,4 +80,19 @@ impl Service {
             parts.join(" ")
         }
     }
+
+    /// Product/version/extrainfo without repeating the service name.
+    pub fn detail(&self) -> String {
+        let mut parts = Vec::new();
+        for value in [&self.product, &self.version, &self.extrainfo]
+            .into_iter()
+            .flatten()
+        {
+            let value = value.trim();
+            if !value.is_empty() {
+                parts.push(value);
+            }
+        }
+        parts.join(" ")
+    }
 }

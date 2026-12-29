@@ -129,7 +129,7 @@ fn netscan_uses_fake_nmap_and_persists_graph_and_findings() {
         report["result"]["data"]["hosts"][0]["ports"][1]["service"]["product"],
         "nginx"
     );
-    assert_eq!(report["result"]["findings"].as_array().unwrap().len(), 4);
+    assert!(report["result"]["findings"].as_array().unwrap().is_empty());
     assert_eq!(
         report["result"]["data"]["hosts"][0]["ports"][1]["scripts"][0]["id"],
         "http-title"
@@ -152,7 +152,7 @@ fn netscan_uses_fake_nmap_and_persists_graph_and_findings() {
     let audit = fs::read_to_string(dir.path().join("audit.jsonl")).unwrap();
     let line: serde_json::Value = serde_json::from_str(audit.lines().next().unwrap()).unwrap();
     assert_eq!(line["module_id"], "netscan");
-    assert_eq!(line["findings"], 4);
+    assert_eq!(line["findings"], 0);
 }
 
 #[test]

@@ -66,6 +66,53 @@ pub struct Finding {
     pub evidence: Option<String>,
 }
 
+/// One line in a structured report section, optionally with nested children.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportLine {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<ReportLine>,
+}
+
+impl ReportLine {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            severity: None,
+            children: Vec::new(),
+        }
+    }
+
+    pub fn with_severity(mut self, severity: Severity) -> Self {
+        self.severity = Some(severity);
+        self
+    }
+
+    pub fn with_children(mut self, children: Vec<ReportLine>) -> Self {
+        self.children = children;
+        self
+    }
+}
+
+/// A named group of related report lines (for example `PORTS` or `HOST SCRIPTS`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportSection {
+    pub title: String,
+    #[serde(default)]
+    pub lines: Vec<ReportLine>,
+}
+
+impl ReportSection {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            lines: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModuleResult {
     pub summary: String,
@@ -79,6 +126,8 @@ pub struct ModuleResult {
     pub data: serde_json::Value,
     #[serde(default)]
     pub suggestions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<ReportSection>,
 }
 
 impl ModuleResult {
@@ -90,6 +139,7 @@ impl ModuleResult {
             edges: Vec::new(),
             data: serde_json::Value::Null,
             suggestions: Vec::new(),
+            sections: Vec::new(),
         }
     }
 }

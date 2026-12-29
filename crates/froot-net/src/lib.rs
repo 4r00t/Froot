@@ -1,5 +1,6 @@
 //! Network scanning domain: nmap wrapper, XML parser, and `netscan` module.
 
+pub mod analysis;
 pub mod error;
 pub mod follow;
 pub mod model;

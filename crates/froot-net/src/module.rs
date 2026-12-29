@@ -1,12 +1,15 @@
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 use froot_core::{
     CoreError, Edge, Finding, Impact, Module, ModuleContext, ModuleMeta, ModuleResult, Node,
-    OptionSpec, Phase, Severity,
+    OptionSpec, Phase, ReportLine, ReportSection, Severity,
 };
 use serde_json::json;
 
+use crate::analysis::{classify_script, classify_service, truncate, Observation};
 use crate::follow::{discover_web_targets, probe_web_target, WebProbe, WebTarget};
-use crate::model::{ScanResult, Script};
+use crate::model::{Port, ScanResult, Script, Service};
 use crate::runner::{build_args, command_preview, run_nmap, validate_args, NmapOptions};
 
 /// `netscan`: nmap-backed port, service, and NSE script discovery.
@@ -65,15 +68,22 @@ impl Module for NetScanModule {
         }
     }
 
-    async fn run(&self, _ctx: &ModuleContext) -> Result<ModuleResult, CoreError> {
+    async fn run(&self, ctx: &ModuleContext) -> Result<ModuleResult, CoreError> {
         validate_args(&self.options.extra_args).map_err(CoreError::from)?;
         let scan = run_nmap(&self.options).await.map_err(CoreError::from)?;
-        let mut result = build_module_result(&scan)?;
-        if self.follow {
-            let targets = discover_web_targets(&scan);
-            follow_web_targets(&targets, &mut result, self.options.timeout_secs).await?;
-        }
-        Ok(result)
+        let targets = discover_web_targets(&scan);
+        let probes = if self.follow {
+            probe_targets(&targets, self.options.timeout_secs).await
+        } else {
+            Vec::new()
+        };
+        Ok(build_module_result(
+            &scan,
+            &targets,
+            &probes,
+            &ctx.target,
+            ctx.verbose,
+        ))
     }
 
     async fn dry_run(&self, _ctx: &ModuleContext) -> Result<ModuleResult, CoreError> {
@@ -88,6 +98,7 @@ impl Module for NetScanModule {
                 "args": build_args(&self.options),
             }),
             suggestions: Vec::new(),
+            sections: Vec::new(),
         };
         if self.follow {
             result.data["follow"] = json!(true);
@@ -96,11 +107,60 @@ impl Module for NetScanModule {
     }
 }
 
-fn build_module_result(scan: &ScanResult) -> Result<ModuleResult, CoreError> {
+async fn probe_targets(targets: &[WebTarget], timeout_secs: u64) -> Vec<WebProbe> {
+    let mut probes = Vec::new();
+    for target in targets {
+        let probe = match probe_web_target(target, timeout_secs).await {
+            Ok(probe) => probe,
+            Err(err) => WebProbe {
+                url: target.url.clone(),
+                status: None,
+                server: None,
+                content_type: None,
+                title: None,
+                location: None,
+                error: Some(err.to_string()),
+            },
+        };
+        probes.push(probe);
+    }
+    probes
+}
+
+fn push_observation(
+    findings: &mut Vec<Finding>,
+    suggestions: &mut Vec<String>,
+    seen_findings: &mut HashSet<String>,
+    seen_suggestions: &mut HashSet<String>,
+    observation: Observation,
+) {
+    if seen_findings.insert(observation.finding.title.clone()) {
+        findings.push(observation.finding);
+    }
+    if let Some(suggestion) = observation.suggestion {
+        push_suggestion(suggestions, seen_suggestions, suggestion);
+    }
+}
+
+fn push_suggestion(suggestions: &mut Vec<String>, seen: &mut HashSet<String>, suggestion: String) {
+    if seen.insert(suggestion.clone()) {
+        suggestions.push(suggestion);
+    }
+}
+
+fn build_module_result(
+    scan: &ScanResult,
+    targets: &[WebTarget],
+    probes: &[WebProbe],
+    target_label: &str,
+    verbose: bool,
+) -> ModuleResult {
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     let mut findings = Vec::new();
     let mut suggestions = Vec::new();
+    let mut seen_findings = HashSet::new();
+    let mut seen_suggestions = HashSet::new();
 
     for host in &scan.hosts {
         let host_id = format!("host:{}", host.address);
@@ -115,7 +175,15 @@ fn build_module_result(scan: &ScanResult) -> Result<ModuleResult, CoreError> {
         });
 
         for script in &host.scripts {
-            findings.push(script_finding(script, &host.address));
+            if let Some(observation) = classify_script(host, &host.address, script) {
+                push_observation(
+                    &mut findings,
+                    &mut suggestions,
+                    &mut seen_findings,
+                    &mut seen_suggestions,
+                    observation,
+                );
+            }
         }
 
         for port in &host.ports {
@@ -170,26 +238,27 @@ fn build_module_result(scan: &ScanResult) -> Result<ModuleResult, CoreError> {
                 continue;
             }
 
-            let service_desc = port
-                .service
-                .as_ref()
-                .map(|service| service.label())
-                .unwrap_or_else(|| "unknown service".to_string());
-            findings.push(Finding {
-                title: format!("Open port {}/{}", port.port, port.protocol),
-                severity: Severity::Info,
-                description: format!(
-                    "Host {} has open {}/{} ({})",
-                    host.address, port.port, port.protocol, service_desc
-                ),
-                evidence: Some(format!("{}:{}", host.address, port.port)),
-            });
+            if let Some(observation) = classify_service(host, port) {
+                push_observation(
+                    &mut findings,
+                    &mut suggestions,
+                    &mut seen_findings,
+                    &mut seen_suggestions,
+                    observation,
+                );
+            }
 
+            let scope = format!("{}/{}", port.port, port.protocol);
             for script in &port.scripts {
-                findings.push(script_finding(
-                    script,
-                    &format!("{}/{}", port.port, port.protocol),
-                ));
+                if let Some(observation) = classify_script(host, &scope, script) {
+                    push_observation(
+                        &mut findings,
+                        &mut suggestions,
+                        &mut seen_findings,
+                        &mut seen_suggestions,
+                        observation,
+                    );
+                }
             }
 
             let service_name = port
@@ -199,124 +268,266 @@ fn build_module_result(scan: &ScanResult) -> Result<ModuleResult, CoreError> {
                 .unwrap_or("")
                 .to_ascii_lowercase();
             if service_name == "ssh" || port.port == 22 {
-                suggestions.push(format!(
-                    "SSH service exposed on {}/{} — review it with your approved credential checks",
-                    port.port, port.protocol
-                ));
+                push_suggestion(
+                    &mut suggestions,
+                    &mut seen_suggestions,
+                    format!(
+                        "SSH service exposed on {}:{}/{} — review it with your approved credential checks",
+                        host.address, port.port, port.protocol
+                    ),
+                );
             }
         }
     }
 
-    let targets = discover_web_targets(scan);
-    for target in &targets {
-        suggestions.push(format!(
-            "HTTP service discovered at {} — rerun 'froot netscan {} --follow' to probe it safely",
-            target.url, target.host
-        ));
+    for (index, target) in targets.iter().enumerate() {
+        let Some(probe) = probes.get(index) else {
+            continue;
+        };
+        if let Some(error) = &probe.error {
+            if seen_findings.insert(format!("HTTP probe failed for {}", target.url)) {
+                findings.push(Finding {
+                    title: format!("HTTP probe failed for {}", target.url),
+                    severity: Severity::Low,
+                    description: error.clone(),
+                    evidence: None,
+                });
+            }
+            continue;
+        }
+
+        let web_id = format!("web:{}", target.url);
+        nodes.push(Node {
+            id: web_id.clone(),
+            kind: "web".to_string(),
+            label: target.url.clone(),
+            properties: json!(probe),
+        });
+        let port_id = format!("port:{}:{}/{}", target.host, target.port, target.protocol);
+        edges.push(Edge {
+            from: port_id,
+            to: web_id,
+            kind: "exposes_web".to_string(),
+            properties: json!({}),
+        });
+
+        let mut detail = format!("HTTP {}", probe.status.unwrap_or(0));
+        if let Some(title) = &probe.title {
+            detail.push_str(&format!(", title: {title}"));
+        }
+        if let Some(server) = &probe.server {
+            detail.push_str(&format!(", server: {server}"));
+        }
+        push_suggestion(
+            &mut suggestions,
+            &mut seen_suggestions,
+            format!(
+                "Review HTTP service at {} ({}) — continue with web checks",
+                target.url, detail
+            ),
+        );
     }
 
-    Ok(ModuleResult {
+    if !probes.is_empty() {
+        // Already probed with --follow; no rerun suggestion needed.
+    } else if !targets.is_empty() {
+        let urls = targets
+            .iter()
+            .map(|target| target.url.clone())
+            .collect::<Vec<_>>()
+            .join(", ");
+        push_suggestion(
+            &mut suggestions,
+            &mut seen_suggestions,
+            format!(
+                "HTTP service(s) discovered at {urls} — rerun 'froot netscan {target_label} --follow' to probe them safely"
+            ),
+        );
+    }
+
+    let mut ports_section = ReportSection::new("PORTS");
+    let mut host_scripts_section = ReportSection::new("HOST SCRIPTS");
+    for host in &scan.hosts {
+        let mut open_ports: Vec<&Port> = host.ports.iter().filter(|port| port.is_open()).collect();
+        open_ports
+            .sort_by(|a, b| (a.port, a.protocol.as_str()).cmp(&(b.port, b.protocol.as_str())));
+
+        let mut port_lines = Vec::new();
+        for port in open_ports {
+            let scope = format!("{}/{}", port.port, port.protocol);
+            let mut children: Vec<ReportLine> = port
+                .scripts
+                .iter()
+                .map(|script| {
+                    let severity =
+                        classify_script(host, &scope, script).map(|obs| obs.finding.severity);
+                    script_line(script, verbose, severity)
+                })
+                .collect();
+
+            if let Some(index) = targets.iter().position(|target| {
+                target.host == host.address
+                    && target.port == port.port
+                    && target.protocol == port.protocol
+            }) {
+                if let Some(probe) = probes.get(index) {
+                    if let Some(error) = &probe.error {
+                        children.push(
+                            ReportLine::new(format!("HTTP probe failed: {error}"))
+                                .with_severity(Severity::Low),
+                        );
+                    } else {
+                        let mut text = format!("HTTP {}", probe.status.unwrap_or(0));
+                        let mut details = Vec::new();
+                        if let Some(title) = &probe.title {
+                            details.push(format!("title: {title}"));
+                        }
+                        if let Some(server) = &probe.server {
+                            details.push(format!("server: {server}"));
+                        }
+                        if let Some(location) = &probe.location {
+                            details.push(format!("location: {location}"));
+                        }
+                        if !details.is_empty() {
+                            text.push_str(" — ");
+                            text.push_str(&details.join("; "));
+                        }
+                        children.push(ReportLine::new(text));
+                    }
+                }
+            }
+
+            let mut line = ReportLine::new(port_line_text(port)).with_children(children);
+            if let Some(observation) = classify_service(host, port) {
+                line = line.with_severity(observation.finding.severity);
+            }
+            port_lines.push(line);
+        }
+        if !port_lines.is_empty() {
+            ports_section
+                .lines
+                .push(ReportLine::new(&host.address).with_children(port_lines));
+        }
+
+        let host_script_lines: Vec<ReportLine> = host
+            .scripts
+            .iter()
+            .map(|script| {
+                let severity =
+                    classify_script(host, &host.address, script).map(|obs| obs.finding.severity);
+                script_line(script, verbose, severity)
+            })
+            .collect();
+        if !host_script_lines.is_empty() {
+            host_scripts_section
+                .lines
+                .push(ReportLine::new(&host.address).with_children(host_script_lines));
+        }
+    }
+
+    findings.sort_by_key(|finding| std::cmp::Reverse(severity_rank(finding.severity)));
+
+    let mut sections = Vec::new();
+    if !ports_section.lines.is_empty() {
+        sections.push(ports_section);
+    }
+    if !host_scripts_section.lines.is_empty() {
+        sections.push(host_scripts_section);
+    }
+
+    let nse_count: usize = scan
+        .hosts
+        .iter()
+        .map(|host| {
+            host.scripts.len()
+                + host
+                    .ports
+                    .iter()
+                    .map(|port| port.scripts.len())
+                    .sum::<usize>()
+        })
+        .sum();
+
+    ModuleResult {
         summary: format!(
-            "Scanned {} host(s): {} open port(s), {} finding(s)",
+            "Scanned {} host(s): {} open port(s), {} NSE result(s), {} finding(s)",
             scan.hosts.len(),
             scan.open_port_count(),
+            nse_count,
             findings.len()
         ),
         findings,
         nodes,
         edges,
-        data: json!({ "hosts": &scan.hosts }),
+        data: json!({
+            "hosts": &scan.hosts,
+            "web_probes": probes,
+        }),
         suggestions,
-    })
+        sections,
+    }
 }
 
-fn script_finding(script: &Script, scope: &str) -> Finding {
-    let output = script.output.trim();
-    let description = if output.is_empty() {
-        format!("NSE script '{}' returned no output", script.id)
+fn severity_rank(severity: Severity) -> u8 {
+    match severity {
+        Severity::Info => 0,
+        Severity::Low => 1,
+        Severity::Medium => 2,
+        Severity::High => 3,
+        Severity::Critical => 4,
+    }
+}
+
+fn port_line_text(port: &Port) -> String {
+    let name = port
+        .service
+        .as_ref()
+        .and_then(|service| service.name.as_deref())
+        .unwrap_or("unknown");
+    let detail = port
+        .service
+        .as_ref()
+        .map(Service::detail)
+        .unwrap_or_default();
+    if detail.is_empty() {
+        format!("{}/{}  {}  {}", port.port, port.protocol, port.state, name)
     } else {
-        format!("NSE script '{}' output: {}", script.id, output)
-    };
-    Finding {
-        title: format!("NSE {} on {}", script.id, scope),
-        severity: Severity::Info,
-        description,
-        evidence: if output.is_empty() {
-            None
-        } else {
-            Some(output.to_string())
-        },
+        format!(
+            "{}/{}  {}  {}  {}",
+            port.port, port.protocol, port.state, name, detail
+        )
     }
 }
 
-async fn follow_web_targets(
-    targets: &[WebTarget],
-    result: &mut ModuleResult,
-    timeout_secs: u64,
-) -> Result<(), CoreError> {
-    if targets.is_empty() {
-        return Ok(());
+fn script_line(script: &Script, verbose: bool, severity: Option<Severity>) -> ReportLine {
+    let lines: Vec<&str> = script
+        .output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() {
+        let line = ReportLine::new(format!("{}: (no output)", script.id));
+        return match severity {
+            Some(severity) => line.with_severity(severity),
+            None => line,
+        };
     }
-    let mut probe_values = Vec::new();
-    for target in targets {
-        match probe_web_target(target, timeout_secs).await {
-            Ok(probe) => {
-                let status = probe.status.unwrap_or(0);
-                let mut description = format!("HTTP {} response from {}", status, target.url);
-                if let Some(server) = &probe.server {
-                    description.push_str(&format!("; server: {server}"));
-                }
-                if let Some(title) = &probe.title {
-                    description.push_str(&format!("; title: {title}"));
-                }
-                if let Some(location) = &probe.location {
-                    description.push_str(&format!("; redirects to: {location}"));
-                }
-                result.findings.push(Finding {
-                    title: format!("HTTP {} on {}", status, target.url),
-                    severity: Severity::Info,
-                    description,
-                    evidence: probe.title.clone().or_else(|| probe.server.clone()),
-                });
-
-                let web_id = format!("web:{}", target.url);
-                result.nodes.push(Node {
-                    id: web_id.clone(),
-                    kind: "web".to_string(),
-                    label: target.url.clone(),
-                    properties: json!(probe),
-                });
-                let port_id = format!("port:{}:{}/{}", target.host, target.port, target.protocol);
-                result.edges.push(Edge {
-                    from: port_id,
-                    to: web_id,
-                    kind: "exposes_web".to_string(),
-                    properties: json!({}),
-                });
-                probe_values.push(serde_json::to_value(&probe)?);
-            }
-            Err(err) => {
-                result.findings.push(Finding {
-                    title: format!("HTTP probe failed for {}", target.url),
-                    severity: Severity::Low,
-                    description: err.to_string(),
-                    evidence: None,
-                });
-                let probe = WebProbe {
-                    url: target.url.clone(),
-                    status: None,
-                    server: None,
-                    content_type: None,
-                    title: None,
-                    location: None,
-                    error: Some(err.to_string()),
-                };
-                probe_values.push(serde_json::to_value(&probe)?);
-            }
-        }
+    let mut text = format!("{}: {}", script.id, truncate(lines[0], 120));
+    if !verbose && lines.len() > 1 {
+        text.push_str(&format!(" (+{} more lines)", lines.len() - 1));
     }
-    if let Some(data) = result.data.as_object_mut() {
-        data.insert("web_probes".to_string(), json!(probe_values));
+    let children = if verbose && lines.len() > 1 {
+        lines[1..]
+            .iter()
+            .map(|line| ReportLine::new((*line).to_string()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let line = ReportLine::new(text).with_children(children);
+    match severity {
+        Some(severity) => line.with_severity(severity),
+        None => line,
     }
-    Ok(())
 }

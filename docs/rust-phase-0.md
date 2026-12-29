@@ -83,9 +83,15 @@ Install nmap first if needed (`sudo apt-get install -y nmap`). Then:
   netscan 127.0.0.1 -p 1-1024
 ```
 
-Expected: summary with scanned host count and open ports; host/port/service
-nodes and `has_port` / `runs_service` edges in `.froot/graph.db` (or the
-`--state-dir` you pass); one audit record in `audit.jsonl`.
+Expected: summary with scanned hosts, open ports, NSE results, and notable
+findings; output grouped into `PORTS` (ports sorted numerically with NSE
+scripts nested under their port), `HOST SCRIPTS`, `Findings` (risky scripts and
+services classified by severity), and `Suggestions`. Default output shows a
+concise first line per script (use global `--verbose` to expand full multiline
+NSE output), while the raw script data stays available in JSON output. The run
+adds host/port/service nodes and `has_port` / `runs_service` edges in
+`.froot/graph.db` (or the `--state-dir` you pass), plus one audit record in
+`audit.jsonl`.
 
 Optional local test target with Docker:
 

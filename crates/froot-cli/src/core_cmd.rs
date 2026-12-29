@@ -194,6 +194,7 @@ impl Module for DemoModule {
             edges: Vec::new(),
             data: json!({"demo": true}),
             suggestions: Vec::new(),
+            sections: Vec::new(),
         })
     }
 
