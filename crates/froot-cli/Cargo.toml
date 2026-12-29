@@ -10,6 +10,7 @@ async-trait.workspace = true
 clap.workspace = true
 froot-core = { path = "../froot-core" }
 froot-net = { path = "../froot-net" }
+froot-web = { path = "../froot-web" }
 serde_json.workspace = true
 tokio.workspace = true
 

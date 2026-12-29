@@ -30,3 +30,20 @@ fn standalone_web_binary_runs_core_doctor() {
         .success()
         .stdout(predicate::str::contains("core doctor"));
 }
+
+#[test]
+fn standalone_web_binary_exposes_web_commands() {
+    let dir = tempdir().unwrap();
+    froot_web()
+        .args([
+            "--state-dir",
+            dir.path().to_str().unwrap(),
+            "--dry-run",
+            "web",
+            "fingerprint",
+            "http://127.0.0.1:1/",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("would fingerprint"));
+}

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::opts::GlobalOpts;
+use crate::opts::{GlobalOpts, WebOpts};
 
 const TOP_AFTER_HELP: &str = "\
 Examples:
@@ -10,6 +10,8 @@ Examples:
   froot core demo
   froot netscan 10.0.0.5 -sV -sC -Pn
   froot netscan 10.0.0.5 --follow --dry-run
+  froot-web web fingerprint https://target
+  froot-web web scan https://target
 
 Exit codes:
   0  success
@@ -80,6 +82,123 @@ Exit codes:
   3  confirmation required (not used by this read-only command)"
     )]
     Netscan(NetScanArgs),
+
+    /// Native Rust web reconnaissance and discovery commands
+    #[command(
+        name = "web",
+        long_about = "Native Rust web reconnaissance and discovery: fingerprinting, header audits, \
+TLS review, crawling, content and parameter discovery, and bounded fuzzing. All web commands are \
+READ_ONLY and accept shared authentication/transport options.",
+        after_long_help = "\
+Examples:
+  froot-web web fingerprint https://target
+  froot-web web headers https://target
+  froot-web web tls https://target
+  froot-web web crawl https://target --max-pages 20
+  froot-web web fingerprint https://target --bearer-token TOKEN
+
+Safety:
+  Impact: READ_ONLY (sends HTTP requests only; no state-changing payloads)
+  Use --dry-run to preview without network traffic.
+  Exclusions: --exclude-host, --exclude-path; pacing: --rate, --threads."
+    )]
+    Web {
+        #[command(subcommand)]
+        command: WebCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WebCommand {
+    /// Identify servers, frameworks, CMS, and JavaScript libraries
+    #[command(
+        name = "fingerprint",
+        long_about = "Fetch a URL and identify server software, frameworks, CMS platforms, and \
+JavaScript libraries from response headers, cookies, and HTML.",
+        after_long_help = "\
+Examples:
+  froot-web web fingerprint https://target
+  froot-web web fingerprint https://target --insecure
+  froot-web --dry-run web fingerprint https://target
+
+Safety:
+  Impact: READ_ONLY (sends HTTP requests only)"
+    )]
+    Fingerprint(WebUrlArgs),
+
+    /// Audit HTTP security headers and cookie attributes
+    #[command(
+        name = "headers",
+        long_about = "Fetch a URL and audit security headers (CSP, HSTS, X-Frame-Options, \
+X-Content-Type-Options, Referrer-Policy, Permissions-Policy, CORS) and Set-Cookie attributes.",
+        after_long_help = "\
+Examples:
+  froot-web web headers https://target
+  froot-web --format json web headers https://target
+
+Safety:
+  Impact: READ_ONLY (sends HTTP requests only)"
+    )]
+    Headers(WebUrlArgs),
+
+    /// Inspect TLS protocol, cipher suite, and certificate details
+    #[command(
+        name = "tls",
+        long_about = "Connect to an HTTPS endpoint and inspect the negotiated TLS protocol, cipher \
+suite, ALPN, certificate subject/issuer/validity/SANs, and hostname match.",
+        after_long_help = "\
+Examples:
+  froot-web web tls https://target
+  froot-web web tls https://target:8443 --timeout 10
+
+Safety:
+  Impact: READ_ONLY (performs a TLS handshake only)"
+    )]
+    Tls(WebUrlArgs),
+
+    /// Crawl same-host pages and extract links, forms, and scripts
+    #[command(
+        name = "crawl",
+        long_about = "Breadth-first crawl starting at a URL, staying on the same host, bounded by \
+--max-pages and --max-depth, extracting pages, links, forms, and script sources.",
+        after_long_help = "\
+Examples:
+  froot-web web crawl https://target
+  froot-web web crawl https://target --max-pages 50 --max-depth 3
+  froot-web web crawl https://target --exclude-path /logout
+
+Safety:
+  Impact: READ_ONLY (HTTP GET requests only)"
+    )]
+    Crawl(WebCrawlArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct WebUrlArgs {
+    /// Target URL (http:// or https://)
+    #[arg(value_name = "URL")]
+    pub target: String,
+
+    #[command(flatten)]
+    pub web: WebOpts,
+}
+
+#[derive(Debug, Args)]
+pub struct WebCrawlArgs {
+    /// Starting URL to crawl
+    #[arg(value_name = "URL")]
+    pub target: String,
+
+    /// Maximum number of pages to fetch
+    #[arg(long, default_value_t = 20, value_name = "N")]
+    pub max_pages: usize,
+
+    /// Maximum link depth from the starting URL
+    #[arg(long, default_value_t = 2, value_name = "N")]
+    pub max_depth: usize,
+
+    #[command(flatten)]
+    pub web: WebOpts,
 }
 
 #[derive(Debug, Subcommand)]

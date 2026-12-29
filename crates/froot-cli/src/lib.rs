@@ -4,6 +4,7 @@ pub mod commands;
 mod core_cmd;
 mod net_cmd;
 pub mod opts;
+mod web_cmd;
 
 use std::future::Future;
 use std::path::Path;
@@ -13,8 +14,8 @@ use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches};
 use froot_core::CoreError;
 
-pub use commands::{Cli, Commands, CoreCommand, NetScanArgs};
-pub use opts::GlobalOpts;
+pub use commands::{Cli, Commands, CoreCommand, NetScanArgs, WebCommand, WebCrawlArgs, WebUrlArgs};
+pub use opts::{GlobalOpts, WebOpts};
 
 pub fn run(bin_name: &'static str) -> ExitCode {
     let command = Cli::command().name(bin_name).bin_name(bin_name);
@@ -52,6 +53,12 @@ pub fn execute(cli: Cli) -> Result<()> {
             CoreCommand::Demo => core_cmd::run_demo(&global),
         },
         Commands::Netscan(mut args) => net_cmd::run_netscan(&mut global, &mut args),
+        Commands::Web { command } => match command {
+            WebCommand::Fingerprint(args) => web_cmd::run_fingerprint(&global, &args),
+            WebCommand::Headers(args) => web_cmd::run_headers(&global, &args),
+            WebCommand::Tls(args) => web_cmd::run_tls(&global, &args),
+            WebCommand::Crawl(args) => web_cmd::run_crawl(&global, &args),
+        },
     }
 }
 

@@ -234,6 +234,86 @@ fn netscan_rejects_nmap_output_flags() {
         .stderr(predicate::str::contains("not allowed"));
 }
 
+fn spawn_http_server(body: &'static str, headers: &'static str) -> String {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n{}\r\n\r\n{}",
+                body.len(),
+                headers,
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    format!("http://127.0.0.1:{}/", addr.port())
+}
+
+#[test]
+fn web_headers_runs_against_local_server_and_writes_state() {
+    let dir = tempdir().unwrap();
+    let base = spawn_http_server(
+        "<html><head><title>Lab</title></head><body>ok</body></html>",
+        "Content-Type: text/html\r\nServer: nginx/1.25\r\nSet-Cookie: sid=abc; Path=/",
+    );
+
+    let output = froot()
+        .args([
+            "--state-dir",
+            dir.path().to_str().unwrap(),
+            "--format",
+            "json",
+            "web",
+            "headers",
+            &base,
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(report["module_id"], "web.headers");
+    assert_eq!(report["result"]["data"]["status"], 200);
+    assert!(!report["result"]["findings"].as_array().unwrap().is_empty());
+    assert!(!report["result"]["nodes"].as_array().unwrap().is_empty());
+
+    let audit = fs::read_to_string(dir.path().join("audit.jsonl")).unwrap();
+    let line: serde_json::Value = serde_json::from_str(audit.lines().next().unwrap()).unwrap();
+    assert_eq!(line["module_id"], "web.headers");
+    assert_eq!(line["status"], "ok");
+
+    let graph = GraphStore::open(&dir.path().join("graph.db")).unwrap();
+    assert!(graph.counts().unwrap().0 >= 1);
+}
+
+#[test]
+fn web_fingerprint_dry_run_sends_no_traffic() {
+    let dir = tempdir().unwrap();
+    froot()
+        .args([
+            "--state-dir",
+            dir.path().to_str().unwrap(),
+            "--dry-run",
+            "web",
+            "fingerprint",
+            "http://127.0.0.1:1/",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("would fingerprint"));
+}
+
 #[test]
 fn help_is_structured_and_informative() {
     froot()
@@ -241,6 +321,7 @@ fn help_is_structured_and_informative() {
         .assert()
         .success()
         .stdout(predicate::str::contains("core"))
+        .stdout(predicate::str::contains("web"))
         .stdout(predicate::str::contains("netscan"));
 
     froot()
