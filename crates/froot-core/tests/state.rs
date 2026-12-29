@@ -76,7 +76,10 @@ fn graph_upserts_nodes_and_edges() {
     assert_eq!(graph.counts().unwrap(), (2, 1));
     assert_eq!(graph.nodes().unwrap().len(), 2);
     assert_eq!(graph.edges().unwrap().len(), 1);
-    assert_eq!(graph.node("host:10.0.0.5").unwrap().unwrap().label, "10.0.0.5");
+    assert_eq!(
+        graph.node("host:10.0.0.5").unwrap().unwrap().label,
+        "10.0.0.5"
+    );
     assert!(graph.node("missing").unwrap().is_none());
 }
 

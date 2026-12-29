@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::audit::{default_audit_path, AuditBus, AuditRecord};
 use crate::error::CoreError;
 use crate::graph::{default_graph_path, GraphStore};
-use crate::module::{Module, ModuleContext, ModuleResult};
 use crate::model::Impact;
+use crate::module::{Module, ModuleContext, ModuleResult};
 use crate::registry::ModuleRegistry;
 
 #[derive(Debug, Clone)]
@@ -56,10 +56,8 @@ pub struct Engine {
 impl Engine {
     pub fn new(config: EngineConfig) -> Result<Self, CoreError> {
         let state_dir = &config.state_dir;
-        if !config.no_audit || !config.no_graph {
-            if !state_dir.as_os_str().is_empty() {
-                fs::create_dir_all(state_dir)?;
-            }
+        if (!config.no_audit || !config.no_graph) && !state_dir.as_os_str().is_empty() {
+            fs::create_dir_all(state_dir)?;
         }
         let audit = if config.no_audit {
             AuditBus::new(None)
@@ -69,7 +67,9 @@ impl Engine {
         let graph = if config.no_graph {
             None
         } else {
-            Some(Mutex::new(GraphStore::open(&default_graph_path(state_dir))?))
+            Some(Mutex::new(GraphStore::open(&default_graph_path(
+                state_dir,
+            ))?))
         };
         Ok(Self {
             config,

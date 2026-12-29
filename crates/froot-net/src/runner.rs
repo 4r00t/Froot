@@ -78,13 +78,10 @@ pub async fn run_nmap(options: &NmapOptions) -> Result<ScanResult, NetError> {
         })?;
 
     let timeout_secs = options.timeout_secs.max(1);
-    let output = tokio::time::timeout(
-        Duration::from_secs(timeout_secs),
-        child.wait_with_output(),
-    )
-    .await
-    .map_err(|_| NetError::Timeout(timeout_secs))?
-    .map_err(|err| NetError::Io(err.to_string()))?;
+    let output = tokio::time::timeout(Duration::from_secs(timeout_secs), child.wait_with_output())
+        .await
+        .map_err(|_| NetError::Timeout(timeout_secs))?
+        .map_err(|err| NetError::Io(err.to_string()))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();

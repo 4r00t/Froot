@@ -39,11 +39,7 @@ fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
 fn fake_nmap_cat(dir: &Path) -> PathBuf {
     let fixture = dir.join("scan.xml");
     fs::write(&fixture, NMAP_XML).unwrap();
-    write_script(
-        dir,
-        "fake-nmap",
-        &format!("cat '{}'", fixture.display()),
-    )
+    write_script(dir, "fake-nmap", &format!("cat '{}'", fixture.display()))
 }
 
 #[test]
@@ -65,16 +61,16 @@ fn parses_nmap_xml_fixture() {
 
     let https = host.ports.iter().find(|p| p.port == 443).unwrap();
     assert_eq!(https.state, "filtered");
-    assert_eq!(https.service.as_ref().unwrap().name.as_deref(), Some("https"));
+    assert_eq!(
+        https.service.as_ref().unwrap().name.as_deref(),
+        Some("https")
+    );
 }
 
 #[test]
 fn rejects_invalid_and_wrong_root_xml() {
     assert!(matches!(parse_nmap_xml("not xml"), Err(NetError::Parse(_))));
-    assert!(matches!(
-        parse_nmap_xml("<foo/>"),
-        Err(NetError::Parse(_))
-    ));
+    assert!(matches!(parse_nmap_xml("<foo/>"), Err(NetError::Parse(_))));
 }
 
 #[test]
@@ -179,10 +175,7 @@ fn module_run_builds_graph_entities() {
     assert!(result.summary.contains("1 host"));
     assert!(result.summary.contains("2 open"));
     assert!(result.nodes.iter().any(|n| n.id == "host:10.0.0.5"));
-    assert!(result
-        .nodes
-        .iter()
-        .any(|n| n.id == "port:10.0.0.5:80/tcp"));
+    assert!(result.nodes.iter().any(|n| n.id == "port:10.0.0.5:80/tcp"));
     assert!(result
         .nodes
         .iter()

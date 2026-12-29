@@ -54,11 +54,12 @@ pub struct Service {
 impl Service {
     pub fn label(&self) -> String {
         let mut parts = Vec::new();
-        for value in [&self.name, &self.product, &self.version] {
-            if let Some(value) = value {
-                if !value.is_empty() {
-                    parts.push(value.as_str());
-                }
+        for value in [&self.name, &self.product, &self.version]
+            .into_iter()
+            .flatten()
+        {
+            if !value.is_empty() {
+                parts.push(value.as_str());
             }
         }
         if parts.is_empty() {

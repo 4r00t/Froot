@@ -4,9 +4,9 @@ use std::process::Command;
 use anyhow::Context;
 use async_trait::async_trait;
 use froot_core::{
-    default_audit_path, default_graph_path, render_report, CoreError, Engine, Finding,
-    GraphStore, Impact, Module, ModuleContext, ModuleMeta, ModuleRegistry, ModuleResult, Node,
-    OutputFormat, Phase, Severity,
+    default_audit_path, default_graph_path, render_report, CoreError, Engine, Finding, GraphStore,
+    Impact, Module, ModuleContext, ModuleMeta, ModuleRegistry, ModuleResult, Node, OutputFormat,
+    Phase, Severity,
 };
 use froot_net::{NetScanModule, NmapOptions};
 use serde_json::{json, Value};
@@ -101,7 +101,9 @@ pub fn run_doctor(global: &GlobalOpts) -> anyhow::Result<()> {
         Err(err) => {
             let msg = "nmap not found in PATH; install nmap before running 'net scan'".to_string();
             warnings.push(msg.clone());
-            checks.push(json!({"name": "nmap", "status": "warn", "detail": format!("{msg} ({err})")}));
+            checks.push(
+                json!({"name": "nmap", "status": "warn", "detail": format!("{msg} ({err})")}),
+            );
         }
     }
 

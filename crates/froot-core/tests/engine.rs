@@ -76,7 +76,10 @@ impl Module for CountingModule {
 
     async fn dry_run(&self, ctx: &ModuleContext) -> Result<ModuleResult, CoreError> {
         self.dry_calls.fetch_add(1, Ordering::SeqCst);
-        Ok(ModuleResult::summary(format!("would run on {}", ctx.target)))
+        Ok(ModuleResult::summary(format!(
+            "would run on {}",
+            ctx.target
+        )))
     }
 }
 

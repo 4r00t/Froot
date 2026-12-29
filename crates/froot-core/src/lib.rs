@@ -17,8 +17,6 @@ pub use engine::{Engine, EngineConfig, RunReport};
 pub use error::CoreError;
 pub use graph::{default_graph_path, GraphStore};
 pub use model::{Edge, Impact, Node, Phase};
-pub use module::{
-    Finding, Module, ModuleContext, ModuleMeta, ModuleResult, OptionSpec, Severity,
-};
+pub use module::{Finding, Module, ModuleContext, ModuleMeta, ModuleResult, OptionSpec, Severity};
 pub use output::{render_report, OutputFormat};
 pub use registry::ModuleRegistry;
