@@ -75,21 +75,22 @@ source "$HOME/.cargo/env"
 
 ## Current state
 
-- **Current phase:** Phase 0 complete; Phase 1 web recon not started.
+- **Current phase:** Phase 1 web reconnaissance complete (two milestones);
+  Phase 2 server-side injection not started.
 - **Branch:** `web`
-- **Latest Phase 0 feature commit:** `6f2b05f fix(netscan): format host-script locations and preserve flags in rerun hint`
+- **Latest Phase 1 feature commit:** `8498902 feat(web): add discovery, params, fuzzer, and safe scan sweep`
 - **Working tree:** expected clean after the brain docs are committed.
-- **Next task:** plan and implement Phase 1 web recon only after explicit user
-  confirmation.
+- **Next task:** plan and implement Phase 2 server-side injection only after
+  explicit user confirmation.
 
 ### Next-session start prompt
 
 Use something like:
 
 > Read `AGENTS.md` and `docs/FROOT_BRAIN.md`, verify the current branch and
-> test status on `web`, and then plan Phase 1 web reconnaissance
-> (`web fingerprint`, `web headers`, `web crawl`, etc.) test-first in native
-> Rust without touching the Python tree or adding `-e/--engagement`.
+> test status on `web`, and then plan Phase 2 server-side injection
+> (SQLi, command injection, LFI/path traversal, SSRF, etc.) test-first in
+> native Rust without touching the Python tree or adding `-e/--engagement`.
 
 ---
 
@@ -132,6 +133,44 @@ Implemented behavior:
 - `--follow` suggestions review probed HTTP services instead of telling the
   user to rerun `--follow`; pre-follow suggestion preserves original nmap flags.
 
+### Phase 1 — Native Rust web recon and discovery
+
+Commits on `web`:
+
+- `258a973` `froot-web` crate, HTTP/auth/transport core, fingerprint, headers,
+  TLS inspection, crawl, and CLI `web` wiring (Milestone 1)
+- `8498902` discover, params, fuzz, safe `web scan` sweep, CLI wiring, and
+  `docs/rust-phase-1.md` (Milestone 2)
+
+Implemented behavior:
+
+- New `crates/froot-web` library crate: reusable `WebClient` with cookies,
+  bearer/API-key auth, custom headers, proxy, insecure TLS, redirect limit,
+  timeout, retries, rate limit, threads, and host/path exclusions.
+- Commands available on both `froot` and `froot-web`: `web fingerprint`,
+  `web headers`, `web tls`, `web crawl`, `web discover`, `web params`,
+  `web fuzz`, and `web scan` (all `READ_ONLY`, audit/graph via engine).
+- Fingerprint detects server/language/framework/CMS/JS libraries from headers,
+  cookies, meta generator, and HTML assets.
+- Header audit checks CSP, HSTS (HTTPS), X-Frame-Options/frame-ancestors,
+  X-Content-Type-Options, Referrer-Policy, Permissions-Policy, CORS wildcard
+  with credentials, disclosure headers, and cookie flags.
+- TLS review uses rustls + x509-parser for protocol/cipher/ALPN and certificate
+  subject/issuer/validity/SAN/hostname/self-signed/expiry findings.
+- Crawler stays same-host, skips static asset extensions and exclusions,
+  extracts forms/scripts, and flags password forms over HTTP.
+- Discovery uses a built-in path list or `-w`, suppresses soft-404 baseline
+  matches, and raises findings for sensitive exposed paths.
+- Params uses benign probe values and baseline comparison (status, length,
+  reflection, redirects, cookies); fuzzer substitutes `FUZZ` in URL/body/headers
+  with status/size filters and bounded concurrency.
+- `web scan` composes fingerprint, headers, TLS (HTTPS), crawl, and discovery
+  with deduplicated findings/nodes/edges.
+- Tests: 12 `froot-web` integration tests using a local mock HTTP server,
+  14 CLI tests in `froot`, and standalone `froot-web` web dry-run coverage.
+- Manual smoke: local Python HTTP lab `web scan` and local self-signed
+  OpenSSL HTTPS lab `web tls` both produced expected sections/findings.
+
 ### Phase 0 verification at `6f2b05f`
 
 ```bash
@@ -153,10 +192,11 @@ output, findings, and suggestions worked, with two issues found and fixed in
 | Phase | Scope | Status |
 |---|---|---|
 | Phase 0 | Rust core, `netscan`, nmap passthrough/NSE output, `--follow`, `froot-web` separation | Done |
-| Phase 1 | Web reconnaissance: `web fingerprint`, `web headers`, `web crawl`, etc. in native Rust | Not started |
+| Phase 1 | Web reconnaissance: `web fingerprint`, `web headers`, `web tls`, `web crawl`, `web discover`, `web params`, `web fuzz`, `web scan` in native Rust | Done |
 | Later | Web testing modules, deeper graph integration, reporting/export | Placeholder |
 
 Phase 0 details and manual recipe: `docs/rust-phase-0.md`.
+Phase 1 details, manual recipe, and practice targets: `docs/rust-phase-1.md`.
 
 ---
 
@@ -219,3 +259,16 @@ commits, verification, and next step.
 - Added `AGENTS.md` as auto-loaded entry point and `docs/FROOT_BRAIN.md` as
   the single shared project brain for the Froot Rust rewrite.
 - Next: Phase 1 web recon, pending explicit user confirmation.
+
+### 2026-12-29 — Phase 1 web recon implemented (two milestones)
+
+- Added `froot-web` crate and HTTP/auth/transport client; implemented
+  fingerprint, headers, TLS, and crawl commands; wired into `froot` and
+  `froot-web`; committed as `258a973`.
+- Added discover, params, fuzz, and safe `web scan` sweep; added docs and
+  practice target list in `docs/rust-phase-1.md`; committed as `8498902`.
+- Verification: `cargo test --workspace` (all pass: 12 froot-web, 14 froot CLI,
+  3 standalone, plus existing core/net tests), clippy `-D warnings`, fmt check,
+  and `cargo tree -p froot-web-cli` has no AD crate. Manual local HTTP/HTTPS
+  smoke tests passed.
+- Next: Phase 2 server-side injection, pending explicit user confirmation.
