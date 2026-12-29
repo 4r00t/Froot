@@ -4,8 +4,12 @@ use std::sync::{Arc, Mutex};
 
 use froot_web::client::{HttpResponse, WebClient, WebConfig};
 use froot_web::crawl::{crawl, CrawlConfig};
+use froot_web::discover::{discover, DiscoverConfig};
 use froot_web::fingerprint::fingerprint;
+use froot_web::fuzz::{fuzz, FuzzConfig};
 use froot_web::headers::analyze_headers;
+use froot_web::params::{discover_params, ParamsConfig};
+use froot_web::scan::{run_scan, ScanConfig};
 use support::{spawn, Response};
 
 #[tokio::test]
@@ -151,6 +155,239 @@ fn header_analysis_flags_missing_headers_and_cookie_weaknesses() {
     assert!(!cookie.http_only);
     assert!(cookie.issues.iter().any(|issue| issue.contains("HttpOnly")));
     assert!(cookie.issues.iter().any(|issue| issue.contains("SameSite")));
+}
+
+#[tokio::test]
+async fn discover_reports_different_statuses_and_sensitive_paths() {
+    let server = spawn(|req| match req.path.as_str() {
+        "/admin" => Response::ok("<title>Admin</title>login"),
+        "/.env" => Response::ok("SECRET=1"),
+        "/forbidden" => Response::ok("denied").status(403),
+        _ => Response::ok("not found").status(404),
+    });
+    let client = WebClient::new(WebConfig::default()).unwrap();
+    let report = discover(
+        &client,
+        &format!("{}/", server.base),
+        &DiscoverConfig {
+            words: vec![
+                "admin".into(),
+                ".env".into(),
+                "forbidden".into(),
+                "missing".into(),
+            ],
+            method: "GET".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.baseline_status, Some(404));
+    let paths: Vec<&str> = report
+        .results
+        .iter()
+        .map(|result| result.path.as_str())
+        .collect();
+    assert!(paths.contains(&"/admin"), "{paths:?}");
+    assert!(paths.contains(&"/.env"), "{paths:?}");
+    assert!(paths.contains(&"/forbidden"), "{paths:?}");
+    assert!(!paths.contains(&"/missing"), "{paths:?}");
+    assert!(report
+        .findings
+        .iter()
+        .any(|finding| finding.title.contains("Sensitive path")));
+}
+
+#[tokio::test]
+async fn discover_suppresses_soft_404_pages() {
+    let server = spawn(|req| match req.path.as_str() {
+        "/real" => Response::ok("<title>Real</title>real page content"),
+        _ => Response::ok("<title>Not found</title>not found page content"),
+    });
+    let client = WebClient::new(WebConfig::default()).unwrap();
+    let report = discover(
+        &client,
+        &format!("{}/", server.base),
+        &DiscoverConfig {
+            words: vec!["real".into(), "missing".into(), "another".into()],
+            method: "GET".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.baseline_status, Some(200));
+    let paths: Vec<&str> = report
+        .results
+        .iter()
+        .map(|result| result.path.as_str())
+        .collect();
+    assert_eq!(paths, vec!["/real"]);
+}
+
+#[tokio::test]
+async fn params_detects_length_reflection_and_status_changes() {
+    let server = spawn(|req| {
+        if req.path.contains("debug=") {
+            Response::ok("<html>debug mode enabled with extra diagnostics</html>")
+        } else if req.path.contains("q=") {
+            Response::ok(format!("<html>results for {}", req.path))
+        } else if req.path.contains("boom=") {
+            Response::ok("server error").status(500)
+        } else {
+            Response::ok("<html>home page</html>")
+        }
+    });
+    let client = WebClient::new(WebConfig::default()).unwrap();
+    let report = discover_params(
+        &client,
+        &format!("{}/?existing=1", server.base),
+        &ParamsConfig {
+            words: vec!["missing".into(), "debug".into(), "q".into(), "boom".into()],
+            method: "GET".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.baseline_status, 200);
+    let names: Vec<&str> = report
+        .results
+        .iter()
+        .map(|result| result.name.as_str())
+        .collect();
+    assert!(names.contains(&"debug"), "{names:?}");
+    assert!(names.contains(&"q"), "{names:?}");
+    assert!(names.contains(&"boom"), "{names:?}");
+    assert!(!names.contains(&"missing"), "{names:?}");
+    let q = report
+        .results
+        .iter()
+        .find(|result| result.name == "q")
+        .unwrap();
+    assert!(q.reflected);
+    assert!(q.reasons.iter().any(|reason| reason.contains("reflected")));
+    let debug = report
+        .results
+        .iter()
+        .find(|result| result.name == "debug")
+        .unwrap();
+    assert!(debug.reasons.iter().any(|reason| reason.contains("length")));
+    let boom = report
+        .results
+        .iter()
+        .find(|result| result.name == "boom")
+        .unwrap();
+    assert!(boom.reasons.iter().any(|reason| reason.contains("status")));
+}
+
+#[tokio::test]
+async fn fuzz_substitutes_url_body_and_headers_and_filters_results() {
+    let requests = Arc::new(Mutex::new(Vec::<support::Request>::new()));
+    let capture = Arc::clone(&requests);
+    let server = spawn(move |req| {
+        capture.lock().unwrap().push(req.clone());
+        if req.path.contains("big") {
+            Response::ok("x".repeat(200))
+        } else {
+            Response::ok(format!(
+                "<title>{}</title>{}",
+                req.header("x-probe").unwrap_or("none"),
+                req.body
+            ))
+        }
+    });
+    let client = WebClient::new(WebConfig::default()).unwrap();
+    let report = fuzz(
+        &client,
+        &format!("{}/search?q=FUZZ", server.base),
+        &FuzzConfig {
+            words: vec!["hello".into(), "big".into()],
+            method: "POST".into(),
+            body: Some("value=FUZZ".into()),
+            content_type: Some("application/x-www-form-urlencoded".into()),
+            headers: vec![("X-Probe".into(), "FUZZ".into())],
+            filter_status: Vec::new(),
+            filter_size: vec![200],
+            threads: 2,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.total, 2);
+    assert_eq!(report.results.len(), 1);
+    let result = &report.results[0];
+    assert_eq!(result.word, "hello");
+    assert_eq!(result.status, Some(200));
+    assert_eq!(result.title.as_deref(), Some("hello"));
+    assert!(result.url.contains("q=hello"));
+    let seen = requests.lock().unwrap();
+    let hello = seen
+        .iter()
+        .find(|req| req.path.contains("q=hello"))
+        .expect("hello request captured");
+    assert_eq!(hello.body, "value=hello");
+    assert_eq!(hello.header("x-probe"), Some("hello"));
+    assert_eq!(
+        hello.header("content-type"),
+        Some("application/x-www-form-urlencoded")
+    );
+}
+
+#[tokio::test]
+async fn fuzz_requires_fuzz_marker_in_url() {
+    let client = WebClient::new(WebConfig::default()).unwrap();
+    let err = fuzz(
+        &client,
+        "http://127.0.0.1:1/no-marker",
+        &FuzzConfig {
+            words: vec!["a".into()],
+            ..FuzzConfig::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("FUZZ"));
+}
+
+#[tokio::test]
+async fn scan_combines_fingerprint_headers_crawl_and_discovery() {
+    let server = spawn(|req| match req.path.as_str() {
+        "/" => {
+            Response::ok("<title>Root</title><a href=\"/a\">A</a><script src=\"/app.js\"></script>")
+                .with_header("server", "nginx/1.25")
+                .with_header("x-powered-by", "PHP/8.2")
+        }
+        "/a" => Response::ok("<title>Page A</title>"),
+        "/robots.txt" => Response::ok("User-agent: *\nDisallow: /admin"),
+        "/swagger.json" => Response::ok("{\"openapi\":\"3.0.0\"}"),
+        _ => Response::ok("not found").status(404),
+    });
+    let client = WebClient::new(WebConfig::default()).unwrap();
+    let report = run_scan(
+        &client,
+        &format!("{}/", server.base),
+        &ScanConfig {
+            crawl: CrawlConfig {
+                max_pages: 5,
+                max_depth: 2,
+            },
+            discover_words: vec!["robots.txt".into(), "swagger.json".into(), "missing".into()],
+            discover_enabled: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(report
+        .fingerprint
+        .technologies
+        .iter()
+        .any(|tech| tech.name == "Nginx"));
+    assert!(!report.headers.findings.is_empty());
+    assert_eq!(report.crawl.pages.len(), 2);
+    let discover = report.discover.expect("discovery ran");
+    assert!(discover
+        .results
+        .iter()
+        .any(|result| result.path == "/robots.txt"));
+    assert!(report.tls.is_none());
 }
 
 #[tokio::test]

@@ -14,7 +14,10 @@ use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches};
 use froot_core::CoreError;
 
-pub use commands::{Cli, Commands, CoreCommand, NetScanArgs, WebCommand, WebCrawlArgs, WebUrlArgs};
+pub use commands::{
+    Cli, Commands, CoreCommand, NetScanArgs, WebCommand, WebCrawlArgs, WebDiscoverArgs,
+    WebFuzzArgs, WebParamsArgs, WebScanArgs, WebUrlArgs,
+};
 pub use opts::{GlobalOpts, WebOpts};
 
 pub fn run(bin_name: &'static str) -> ExitCode {
@@ -58,6 +61,10 @@ pub fn execute(cli: Cli) -> Result<()> {
             WebCommand::Headers(args) => web_cmd::run_headers(&global, &args),
             WebCommand::Tls(args) => web_cmd::run_tls(&global, &args),
             WebCommand::Crawl(args) => web_cmd::run_crawl(&global, &args),
+            WebCommand::Discover(args) => web_cmd::run_discover(&global, &args),
+            WebCommand::Params(args) => web_cmd::run_params(&global, &args),
+            WebCommand::Fuzz(args) => web_cmd::run_fuzz(&global, &args),
+            WebCommand::Scan(args) => web_cmd::run_scan(&global, &args),
         },
     }
 }

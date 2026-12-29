@@ -9,8 +9,12 @@ use serde_json::json;
 
 use crate::client::{HttpResponse, WebClient, WebConfig};
 use crate::crawl::{crawl, CrawlConfig, CrawlReport};
+use crate::discover::{discover, DiscoverConfig, DiscoverReport};
 use crate::fingerprint::{fingerprint, FingerprintReport};
+use crate::fuzz::{fuzz, FuzzConfig, FuzzReport};
 use crate::headers::{analyze_headers, HeaderReport};
+use crate::params::{discover_params, ParamsConfig, ParamsReport};
+use crate::scan::{run_scan, ScanConfig, ScanReport};
 use crate::tls::{inspect_tls, TlsReport};
 
 fn option(name: &str, description: &str, required: bool) -> OptionSpec {
@@ -678,6 +682,528 @@ fn crawl_module_result(target: &str, report: &CrawlReport) -> ModuleResult {
         nodes,
         edges,
         data: serde_json::to_value(report).unwrap_or(json!(null)),
+        suggestions,
+        sections,
+    }
+}
+
+pub struct WebDiscoverModule {
+    config: WebConfig,
+    discover: DiscoverConfig,
+}
+
+impl WebDiscoverModule {
+    pub fn new(config: WebConfig, words: Vec<String>) -> Self {
+        Self {
+            config,
+            discover: DiscoverConfig {
+                words,
+                method: "GET".to_string(),
+            },
+        }
+    }
+
+    pub fn with_method(mut self, method: impl Into<String>) -> Self {
+        self.discover.method = method.into();
+        self
+    }
+}
+
+#[async_trait]
+impl Module for WebDiscoverModule {
+    fn meta(&self) -> ModuleMeta {
+        ModuleMeta {
+            id: "web.discover".to_string(),
+            summary: "Probe a URL with a wordlist to find hidden paths, exposing sensitive files and endpoints".to_string(),
+            phase: Phase::Recon,
+            impact: Impact::ReadOnly,
+            options: vec![
+                option("TARGET", "Base URL to discover paths under", true),
+                option("-w, --wordlist <FILE>", "Wordlist file (defaults to built-in common paths)", false),
+                option("--method <METHOD>", "HTTP method to use (default: GET)", false),
+                option("--threads <N>", "Maximum concurrent requests", false),
+                option("--exclude-path <PREFIX>", "Path prefix to exclude (repeatable)", false),
+            ],
+        }
+    }
+
+    async fn run(&self, ctx: &ModuleContext) -> Result<ModuleResult, CoreError> {
+        let client = build_client(&self.config)?;
+        let report = discover(&client, &ctx.target, &self.discover).await?;
+        Ok(discover_module_result(&ctx.target, &report))
+    }
+
+    async fn dry_run(&self, ctx: &ModuleContext) -> Result<ModuleResult, CoreError> {
+        Ok(dry_run_result(&ctx.target, "discover paths"))
+    }
+}
+
+pub fn discover_result(target: &str, report: &DiscoverReport) -> ModuleResult {
+    discover_module_result(target, report)
+}
+
+fn discover_module_result(target: &str, report: &DiscoverReport) -> ModuleResult {
+    let base_url = report.base_url.clone();
+    let mut nodes = vec![web_node(
+        &base_url,
+        json!({
+            "baseline_status": report.baseline_status,
+            "baseline_length": report.baseline_length,
+        }),
+    )];
+    let mut edges = Vec::new();
+    let mut lines = Vec::new();
+    for result in &report.results {
+        let path_id = format!("web_path:{}", result.url);
+        nodes.push(Node {
+            id: path_id.clone(),
+            kind: "web_path".to_string(),
+            label: result.path.clone(),
+            properties: json!({
+                "path": result.path,
+                "status": result.status,
+                "length": result.length,
+                "title": result.title,
+                "redirect": result.redirect,
+            }),
+        });
+        edges.push(Edge {
+            from: format!("web:{base_url}"),
+            to: path_id,
+            kind: "has_path".to_string(),
+            properties: json!({}),
+        });
+        let mut text = format!(
+            "{}: HTTP {} ({} bytes)",
+            result.path, result.status, result.length
+        );
+        if let Some(title) = &result.title {
+            text.push_str(&format!(" — {title}"));
+        }
+        if let Some(redirect) = &result.redirect {
+            text.push_str(&format!(" -> {redirect}"));
+        }
+        lines.push(ReportLine::new(text));
+    }
+    if lines.is_empty() {
+        lines.push(ReportLine::new("No new paths discovered"));
+    }
+    let mut findings = report.findings.clone();
+    findings.sort_by_key(|finding| std::cmp::Reverse(severity_rank(finding.severity)));
+    let suggestions = if report.findings.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!(
+            "Review {} exposed sensitive path(s) on {}",
+            report.findings.len(),
+            if target.is_empty() { &base_url } else { target }
+        )]
+    };
+
+    ModuleResult {
+        summary: format!(
+            "Discovered {} path(s) under {} (baseline HTTP {})",
+            report.results.len(),
+            base_url,
+            report
+                .baseline_status
+                .map(|status| status.to_string())
+                .unwrap_or_else(|| "unknown".to_string())
+        ),
+        findings,
+        nodes,
+        edges,
+        data: serde_json::to_value(report).unwrap_or(json!(null)),
+        suggestions,
+        sections: vec![ReportSection {
+            title: "DISCOVERY".to_string(),
+            lines,
+        }],
+    }
+}
+
+pub struct WebParamsModule {
+    config: WebConfig,
+    params: ParamsConfig,
+}
+
+impl WebParamsModule {
+    pub fn new(config: WebConfig, words: Vec<String>) -> Self {
+        Self {
+            config,
+            params: ParamsConfig {
+                words,
+                method: "GET".to_string(),
+            },
+        }
+    }
+
+    pub fn with_method(mut self, method: impl Into<String>) -> Self {
+        self.params.method = method.into();
+        self
+    }
+}
+
+#[async_trait]
+impl Module for WebParamsModule {
+    fn meta(&self) -> ModuleMeta {
+        ModuleMeta {
+            id: "web.params".to_string(),
+            summary: "Discover hidden query parameters by comparing baseline and probe responses"
+                .to_string(),
+            phase: Phase::Recon,
+            impact: Impact::ReadOnly,
+            options: vec![
+                option("TARGET", "URL to probe for hidden query parameters", true),
+                option(
+                    "-w, --wordlist <FILE>",
+                    "Parameter wordlist file (defaults to built-in common names)",
+                    false,
+                ),
+                option(
+                    "--method <METHOD>",
+                    "HTTP method to use (default: GET)",
+                    false,
+                ),
+            ],
+        }
+    }
+
+    async fn run(&self, ctx: &ModuleContext) -> Result<ModuleResult, CoreError> {
+        let client = build_client(&self.config)?;
+        let report = discover_params(&client, &ctx.target, &self.params).await?;
+        Ok(params_module_result(&ctx.target, &report))
+    }
+
+    async fn dry_run(&self, ctx: &ModuleContext) -> Result<ModuleResult, CoreError> {
+        Ok(dry_run_result(&ctx.target, "discover parameters"))
+    }
+}
+
+pub fn params_result(target: &str, report: &ParamsReport) -> ModuleResult {
+    params_module_result(target, report)
+}
+
+fn params_module_result(target: &str, report: &ParamsReport) -> ModuleResult {
+    let nodes = vec![web_node(
+        &report.url,
+        json!({
+            "baseline_status": report.baseline_status,
+            "baseline_length": report.baseline_length,
+            "dynamic": report.dynamic,
+        }),
+    )];
+    let mut lines = report
+        .results
+        .iter()
+        .map(|result| {
+            ReportLine::new(format!(
+                "{}: {} — {}",
+                result.name,
+                result.reasons.join("; "),
+                result.url
+            ))
+        })
+        .collect::<Vec<_>>();
+    if lines.is_empty() {
+        lines.push(ReportLine::new("No hidden parameters detected"));
+    }
+    let mut findings = report.findings.clone();
+    findings.sort_by_key(|finding| std::cmp::Reverse(severity_rank(finding.severity)));
+    let suggestions = if report.results.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!(
+            "Review {} accepted query parameter(s) on {} with the relevant testing modules",
+            report.results.len(),
+            if target.is_empty() {
+                &report.url
+            } else {
+                target
+            }
+        )]
+    };
+    ModuleResult {
+        summary: format!(
+            "Discovered {} query parameter(s) on {} (baseline HTTP {}, {} bytes{})",
+            report.results.len(),
+            report.url,
+            report.baseline_status,
+            report.baseline_length,
+            if report.dynamic { ", dynamic page" } else { "" }
+        ),
+        findings,
+        nodes,
+        edges: Vec::new(),
+        data: serde_json::to_value(report).unwrap_or(json!(null)),
+        suggestions,
+        sections: vec![ReportSection {
+            title: "PARAMETERS".to_string(),
+            lines,
+        }],
+    }
+}
+
+pub struct WebFuzzModule {
+    config: WebConfig,
+    fuzz: FuzzConfig,
+}
+
+impl WebFuzzModule {
+    pub fn new(config: WebConfig, fuzz_config: FuzzConfig) -> Self {
+        Self {
+            config,
+            fuzz: fuzz_config,
+        }
+    }
+}
+
+#[async_trait]
+impl Module for WebFuzzModule {
+    fn meta(&self) -> ModuleMeta {
+        ModuleMeta {
+            id: "web.fuzz".to_string(),
+            summary: "Send bounded fuzz requests replacing FUZZ in the URL, body, and headers"
+                .to_string(),
+            phase: Phase::Recon,
+            impact: Impact::ReadOnly,
+            options: vec![
+                option(
+                    "TARGET",
+                    "URL template containing the FUZZ placeholder",
+                    true,
+                ),
+                option("-w, --wordlist <FILE>", "Wordlist file (required)", true),
+                option("--method <METHOD>", "HTTP method (default: GET)", false),
+                option(
+                    "--body <BODY>",
+                    "Request body template containing FUZZ",
+                    false,
+                ),
+                option("--content-type <TYPE>", "Content-Type for --body", false),
+                option(
+                    "--filter-status <LIST>",
+                    "Comma-separated status codes to hide",
+                    false,
+                ),
+                option(
+                    "--filter-size <LIST>",
+                    "Comma-separated response sizes to hide",
+                    false,
+                ),
+                option("--threads <N>", "Maximum concurrent requests", false),
+            ],
+        }
+    }
+
+    async fn run(&self, ctx: &ModuleContext) -> Result<ModuleResult, CoreError> {
+        let client = build_client(&self.config)?;
+        let report = fuzz(&client, &ctx.target, &self.fuzz).await?;
+        Ok(fuzz_module_result(&ctx.target, &report))
+    }
+
+    async fn dry_run(&self, ctx: &ModuleContext) -> Result<ModuleResult, CoreError> {
+        Ok(dry_run_result(&ctx.target, "fuzz"))
+    }
+}
+
+pub fn fuzz_result(template: &str, report: &FuzzReport) -> ModuleResult {
+    fuzz_module_result(template, report)
+}
+
+fn fuzz_module_result(template: &str, report: &FuzzReport) -> ModuleResult {
+    let nodes = vec![web_node(
+        template,
+        json!({
+            "method": report.method,
+            "total": report.total,
+            "returned": report.results.len(),
+        }),
+    )];
+    let mut lines = report
+        .results
+        .iter()
+        .map(|result| {
+            let mut text = match result.status {
+                Some(status) => {
+                    format!("{}: HTTP {} ({} bytes)", result.word, status, result.length)
+                }
+                None => format!("{}: request failed", result.word),
+            };
+            if let Some(title) = &result.title {
+                text.push_str(&format!(" — {title}"));
+            }
+            if let Some(location) = &result.location {
+                text.push_str(&format!(" -> {location}"));
+            }
+            if let Some(error) = &result.error {
+                text.push_str(&format!(" — {error}"));
+            }
+            ReportLine::new(text)
+        })
+        .collect::<Vec<_>>();
+    if lines.is_empty() {
+        lines.push(ReportLine::new("No responses matched the filters"));
+    }
+    let suggestions = if report.results.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!(
+            "Review {} fuzz response(s) for {} and investigate interesting status codes or sizes",
+            report.results.len(),
+            template
+        )]
+    };
+    ModuleResult {
+        summary: format!(
+            "Fuzzed {}: {} request(s) sent, {} result(s) shown",
+            template,
+            report.total,
+            report.results.len()
+        ),
+        findings: Vec::new(),
+        nodes,
+        edges: Vec::new(),
+        data: serde_json::to_value(report).unwrap_or(json!(null)),
+        suggestions,
+        sections: vec![ReportSection {
+            title: "FUZZ RESULTS".to_string(),
+            lines,
+        }],
+    }
+}
+
+pub struct WebScanModule {
+    config: WebConfig,
+    scan: ScanConfig,
+}
+
+impl WebScanModule {
+    pub fn new(config: WebConfig, scan: ScanConfig) -> Self {
+        Self { config, scan }
+    }
+}
+
+#[async_trait]
+impl Module for WebScanModule {
+    fn meta(&self) -> ModuleMeta {
+        ModuleMeta {
+            id: "web.scan".to_string(),
+            summary: "Safe web recon sweep: fingerprint, headers, TLS, bounded crawl, and content discovery"
+                .to_string(),
+            phase: Phase::Recon,
+            impact: Impact::ReadOnly,
+            options: vec![
+                option("TARGET", "URL to scan", true),
+                option("--max-pages <N>", "Maximum crawl pages (default: 10)", false),
+                option("--max-depth <N>", "Maximum crawl depth (default: 2)", false),
+                option("-w, --wordlist <FILE>", "Content discovery wordlist (defaults to built-in list)", false),
+                option("--no-discover", "Skip content discovery", false),
+            ],
+        }
+    }
+
+    async fn run(&self, ctx: &ModuleContext) -> Result<ModuleResult, CoreError> {
+        let client = build_client(&self.config)?;
+        let report = run_scan(&client, &ctx.target, &self.scan).await?;
+        Ok(scan_module_result(&ctx.target, &report))
+    }
+
+    async fn dry_run(&self, ctx: &ModuleContext) -> Result<ModuleResult, CoreError> {
+        Ok(dry_run_result(&ctx.target, "run web scan"))
+    }
+}
+
+pub fn scan_result(target: &str, report: &ScanReport) -> ModuleResult {
+    scan_module_result(target, report)
+}
+
+fn scan_module_result(target: &str, report: &ScanReport) -> ModuleResult {
+    let mut parts = vec![
+        fingerprint_module_result(target, &report.fingerprint),
+        headers_module_result(target, &report.headers),
+    ];
+    if let Some(tls) = &report.tls {
+        parts.push(tls_module_result(target, tls));
+    }
+    parts.push(crawl_module_result(target, &report.crawl));
+    if let Some(discover) = &report.discover {
+        parts.push(discover_module_result(target, discover));
+    }
+
+    let mut nodes = Vec::new();
+    let mut node_ids = HashSet::new();
+    let mut edges = Vec::new();
+    let mut edge_keys = HashSet::new();
+    let mut findings = Vec::new();
+    let mut finding_keys = HashSet::new();
+    let mut suggestions = Vec::new();
+    let mut suggestion_seen = HashSet::new();
+    let mut sections = Vec::new();
+    for part in parts {
+        for node in part.nodes {
+            if node_ids.insert(node.id.clone()) {
+                nodes.push(node);
+            }
+        }
+        for edge in part.edges {
+            let key = format!("{}|{}|{}", edge.from, edge.to, edge.kind);
+            if edge_keys.insert(key) {
+                edges.push(edge);
+            }
+        }
+        for finding in part.findings {
+            let key = format!(
+                "{}|{}|{:?}",
+                finding.title, finding.description, finding.evidence
+            );
+            if finding_keys.insert(key) {
+                findings.push(finding);
+            }
+        }
+        for suggestion in part.suggestions {
+            if suggestion_seen.insert(suggestion.clone()) {
+                suggestions.push(suggestion);
+            }
+        }
+        for section in part.sections {
+            if !section.lines.is_empty() {
+                sections.push(section);
+            }
+        }
+    }
+    findings.sort_by_key(|finding| std::cmp::Reverse(severity_rank(finding.severity)));
+
+    let discovered = report
+        .discover
+        .as_ref()
+        .map(|report| report.results.len())
+        .unwrap_or(0);
+    let data = json!({
+        "fingerprint": &report.fingerprint,
+        "headers": &report.headers,
+        "tls": &report.tls,
+        "crawl": &report.crawl,
+        "discover": &report.discover,
+    });
+
+    ModuleResult {
+        summary: format!(
+            "Scanned {}: {} technology(ies), {} page(s), {} discovered path(s), {} finding(s)",
+            if target.is_empty() {
+                &report.fingerprint.url
+            } else {
+                target
+            },
+            report.fingerprint.technologies.len(),
+            report.crawl.pages.len(),
+            discovered,
+            findings.len()
+        ),
+        findings,
+        nodes,
+        edges,
+        data,
         suggestions,
         sections,
     }

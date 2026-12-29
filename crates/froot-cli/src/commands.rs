@@ -29,7 +29,8 @@ State:
     version,
     about = "Froot — offensive security toolkit (Rust)",
     long_about = "Froot is a modular security assessment toolkit. This build contains the shared \
-core and the network scanning domain; web and AD domains plug into the same core.",
+core, the network scanning domain, and the native Rust web recon domain; the AD domain plugs into \
+the same core later.",
     after_long_help = TOP_AFTER_HELP
 )]
 pub struct Cli {
@@ -41,6 +42,7 @@ pub struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+#[allow(clippy::large_enum_variant)]
 pub enum Commands {
     /// Shared core diagnostics and self-test commands
     Core {
@@ -171,6 +173,167 @@ Safety:
   Impact: READ_ONLY (HTTP GET requests only)"
     )]
     Crawl(WebCrawlArgs),
+
+    /// Discover hidden paths and files with a wordlist
+    #[command(
+        name = "discover",
+        long_about = "Probe a base URL with a wordlist (or the built-in common-path list) and \
+report responses that differ from a soft-404 baseline. Sensitive paths such as .git, .env, \
+backups, and config files raise findings.",
+        after_long_help = "\
+Examples:
+  froot-web web discover https://target -w wordlist.txt
+  froot-web web discover https://target --threads 10 --rate 100
+
+Safety:
+  Impact: READ_ONLY (HTTP GET/HEAD-style probes only)
+  Use --exclude-path to avoid sensitive areas such as /logout."
+    )]
+    Discover(WebDiscoverArgs),
+
+    /// Discover hidden query parameters by comparing responses
+    #[command(
+        name = "params",
+        long_about = "Probe a URL with common parameter names (or a custom wordlist) and compare \
+each response with a baseline to detect status, length, reflection, redirect, or cookie changes.",
+        after_long_help = "\
+Examples:
+  froot-web web params https://target/item?id=1
+  froot-web web params https://target/search -w params.txt
+
+Safety:
+  Impact: READ_ONLY (benign probe value only)"
+    )]
+    Params(WebParamsArgs),
+
+    /// Send bounded fuzz requests replacing FUZZ in URL, body, and headers
+    #[command(
+        name = "fuzz",
+        long_about = "Replace the FUZZ placeholder in the URL template (and optionally body and \
+headers) with each wordlist entry. Responses can be filtered by status code or size.",
+        after_long_help = "\
+Examples:
+  froot-web web fuzz https://target/item/FUZZ -w ids.txt
+  froot-web web fuzz https://target/api/FUZZ -w words.txt --method POST --body 'q=FUZZ'
+  froot-web web fuzz https://target/FUZZ -w words.txt --filter-status 404 --filter-size 0
+
+Safety:
+  Impact: READ_ONLY (bounded request probing; no state-changing payloads)
+  Pacing: --threads, --rate; scope: --exclude-host, --exclude-path."
+    )]
+    Fuzz(WebFuzzArgs),
+
+    /// Safe web recon sweep: fingerprint, headers, TLS, crawl, and discovery
+    #[command(
+        name = "scan",
+        long_about = "Run a safe read-only web recon sweep: fingerprint and header audit on the \
+root response, TLS review for HTTPS targets, a bounded same-host crawl, and content discovery.",
+        after_long_help = "\
+Examples:
+  froot-web web scan https://target
+  froot-web web scan https://target --max-pages 30 -w paths.txt
+  froot-web web scan https://target --no-discover
+
+Safety:
+  Impact: READ_ONLY (HTTP requests only; does not run fuzzing or injection checks)"
+    )]
+    Scan(WebScanArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct WebDiscoverArgs {
+    /// Base URL to discover paths under
+    #[arg(value_name = "URL")]
+    pub target: String,
+
+    /// Wordlist file (defaults to built-in common paths)
+    #[arg(short = 'w', long, value_name = "FILE")]
+    pub wordlist: Option<PathBuf>,
+
+    /// HTTP method to use
+    #[arg(long, default_value = "GET", value_name = "METHOD")]
+    pub method: String,
+
+    #[command(flatten)]
+    pub web: WebOpts,
+}
+
+#[derive(Debug, Args)]
+pub struct WebParamsArgs {
+    /// URL to probe for hidden query parameters
+    #[arg(value_name = "URL")]
+    pub target: String,
+
+    /// Parameter wordlist file (defaults to built-in common names)
+    #[arg(short = 'w', long, value_name = "FILE")]
+    pub wordlist: Option<PathBuf>,
+
+    /// HTTP method to use
+    #[arg(long, default_value = "GET", value_name = "METHOD")]
+    pub method: String,
+
+    #[command(flatten)]
+    pub web: WebOpts,
+}
+
+#[derive(Debug, Args)]
+pub struct WebFuzzArgs {
+    /// URL template containing the FUZZ placeholder
+    #[arg(value_name = "URL")]
+    pub target: String,
+
+    /// Wordlist file (required)
+    #[arg(short = 'w', long, value_name = "FILE")]
+    pub wordlist: PathBuf,
+
+    /// HTTP method to use
+    #[arg(long, default_value = "GET", value_name = "METHOD")]
+    pub method: String,
+
+    /// Request body template containing FUZZ
+    #[arg(long, value_name = "BODY")]
+    pub body: Option<String>,
+
+    /// Content-Type header for --body
+    #[arg(long, value_name = "TYPE")]
+    pub content_type: Option<String>,
+
+    /// Hide responses with these status codes (comma-separated)
+    #[arg(long, value_delimiter = ',', value_name = "CODE")]
+    pub filter_status: Vec<u16>,
+
+    /// Hide responses with these body sizes (comma-separated)
+    #[arg(long, value_delimiter = ',', value_name = "BYTES")]
+    pub filter_size: Vec<usize>,
+
+    #[command(flatten)]
+    pub web: WebOpts,
+}
+
+#[derive(Debug, Args)]
+pub struct WebScanArgs {
+    /// Target URL to scan
+    #[arg(value_name = "URL")]
+    pub target: String,
+
+    /// Content discovery wordlist (defaults to built-in common paths)
+    #[arg(short = 'w', long, value_name = "FILE")]
+    pub wordlist: Option<PathBuf>,
+
+    /// Maximum number of crawl pages
+    #[arg(long, default_value_t = 10, value_name = "N")]
+    pub max_pages: usize,
+
+    /// Maximum crawl link depth
+    #[arg(long, default_value_t = 2, value_name = "N")]
+    pub max_depth: usize,
+
+    /// Skip content discovery
+    #[arg(long)]
+    pub no_discover: bool,
+
+    #[command(flatten)]
+    pub web: WebOpts,
 }
 
 #[derive(Debug, Args)]

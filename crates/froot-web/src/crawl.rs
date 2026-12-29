@@ -124,7 +124,7 @@ pub async fn crawl(
                 {
                     continue;
                 }
-                if !client.is_allowed(&absolute) {
+                if !client.is_allowed(&absolute) || !is_crawlable(&absolute) {
                     continue;
                 }
                 if outgoing.last() != Some(&absolute) {
@@ -170,6 +170,20 @@ pub async fn crawl(
         forms,
         scripts,
     })
+}
+
+fn is_crawlable(url: &str) -> bool {
+    let Ok(parsed) = Url::parse(url) else {
+        return false;
+    };
+    let path = parsed.path().to_ascii_lowercase();
+    ![
+        ".js", ".mjs", ".css", ".map", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp",
+        ".woff", ".woff2", ".ttf", ".otf", ".eot", ".pdf", ".zip", ".tar", ".gz", ".mp3", ".mp4",
+        ".webm", ".avi", ".mov",
+    ]
+    .iter()
+    .any(|extension| path.ends_with(extension))
 }
 
 fn resolve_link(base: &str, raw: &str) -> Option<String> {
