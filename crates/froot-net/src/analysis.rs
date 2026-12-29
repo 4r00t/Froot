@@ -90,10 +90,10 @@ pub fn classify_service(host: &Host, port: &Port) -> Option<Observation> {
 }
 
 /// Classify common risky NSE script output generically from script id/output.
-pub fn classify_script(host: &Host, scope: &str, script: &Script) -> Option<Observation> {
+/// `location` is the host address for host scripts or `host:port/proto` for port scripts.
+pub fn classify_script(location: &str, script: &Script) -> Option<Observation> {
     let id = script.id.to_ascii_lowercase();
     let output = script.output.to_ascii_lowercase();
-    let location = format!("{}:{}", host.address, scope);
     let summary = first_line(&script.output);
 
     let vulnerable_line = script.output.lines().find(|line| {

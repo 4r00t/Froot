@@ -82,6 +82,7 @@ impl Module for NetScanModule {
             &targets,
             &probes,
             &ctx.target,
+            &self.options.extra_args,
             ctx.verbose,
         ))
     }
@@ -153,6 +154,7 @@ fn build_module_result(
     targets: &[WebTarget],
     probes: &[WebProbe],
     target_label: &str,
+    extra_args: &[String],
     verbose: bool,
 ) -> ModuleResult {
     let mut nodes = Vec::new();
@@ -175,7 +177,7 @@ fn build_module_result(
         });
 
         for script in &host.scripts {
-            if let Some(observation) = classify_script(host, &host.address, script) {
+            if let Some(observation) = classify_script(&host.address, script) {
                 push_observation(
                     &mut findings,
                     &mut suggestions,
@@ -248,9 +250,9 @@ fn build_module_result(
                 );
             }
 
-            let scope = format!("{}/{}", port.port, port.protocol);
+            let location = port_location(&host.address, port);
             for script in &port.scripts {
-                if let Some(observation) = classify_script(host, &scope, script) {
+                if let Some(observation) = classify_script(&location, script) {
                     push_observation(
                         &mut findings,
                         &mut suggestions,
@@ -336,11 +338,12 @@ fn build_module_result(
             .map(|target| target.url.clone())
             .collect::<Vec<_>>()
             .join(", ");
+        let command = rerun_command(target_label, extra_args);
         push_suggestion(
             &mut suggestions,
             &mut seen_suggestions,
             format!(
-                "HTTP service(s) discovered at {urls} — rerun 'froot netscan {target_label} --follow' to probe them safely"
+                "HTTP service(s) discovered at {urls} — rerun '{command}' to probe them safely"
             ),
         );
     }
@@ -354,13 +357,13 @@ fn build_module_result(
 
         let mut port_lines = Vec::new();
         for port in open_ports {
-            let scope = format!("{}/{}", port.port, port.protocol);
+            let location = port_location(&host.address, port);
             let mut children: Vec<ReportLine> = port
                 .scripts
                 .iter()
                 .map(|script| {
                     let severity =
-                        classify_script(host, &scope, script).map(|obs| obs.finding.severity);
+                        classify_script(&location, script).map(|obs| obs.finding.severity);
                     script_line(script, verbose, severity)
                 })
                 .collect();
@@ -414,7 +417,7 @@ fn build_module_result(
             .iter()
             .map(|script| {
                 let severity =
-                    classify_script(host, &host.address, script).map(|obs| obs.finding.severity);
+                    classify_script(&host.address, script).map(|obs| obs.finding.severity);
                 script_line(script, verbose, severity)
             })
             .collect();
@@ -466,6 +469,22 @@ fn build_module_result(
         suggestions,
         sections,
     }
+}
+
+fn port_location(host: &str, port: &Port) -> String {
+    format!("{host}:{}/{}", port.port, port.protocol)
+}
+
+fn rerun_command(target_label: &str, extra_args: &[String]) -> String {
+    let mut command = format!("froot netscan {target_label}");
+    for arg in extra_args {
+        command.push(' ');
+        command.push_str(arg);
+    }
+    if !extra_args.iter().any(|arg| arg == "--follow") {
+        command.push_str(" --follow");
+    }
+    command
 }
 
 fn severity_rank(severity: Severity) -> u8 {

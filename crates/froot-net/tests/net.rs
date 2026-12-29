@@ -389,6 +389,14 @@ fn module_classifies_risky_scripts_and_services_with_severity() {
         .any(|s| s.contains("FTP") && !s.contains("--follow")));
     assert!(result.suggestions.iter().any(|s| s.contains("SMB")));
     assert!(
+        result
+            .suggestions
+            .iter()
+            .any(|s| s.contains("rerun 'froot netscan 10.0.0.5 -sV -sC --follow'")),
+        "{:?}",
+        result.suggestions
+    );
+    assert!(
         result.summary.contains("6 finding(s)"),
         "{}",
         result.summary
@@ -407,6 +415,37 @@ fn module_classifies_risky_scripts_and_services_with_severity() {
         1,
         "{text}"
     );
+}
+
+#[test]
+fn host_script_findings_use_host_location_without_duplication() {
+    let xml = r#"<nmaprun>
+      <host>
+        <status state="up"/>
+        <address addr="10.0.0.9" addrtype="ipv4"/>
+        <hostscript>
+          <script id="smb-security-mode" output="account_used: guest&#10;message_signing: disabled (dangerous, but default)"/>
+        </hostscript>
+      </host>
+    </nmaprun>"#;
+    let result = run_with_xml(xml, false, false);
+    let finding = result
+        .findings
+        .iter()
+        .find(|f| f.title.contains("SMB message signing"))
+        .expect("host SMB finding");
+    assert_eq!(
+        finding.title, "SMB message signing disabled on 10.0.0.9",
+        "{finding:?}"
+    );
+    assert!(
+        !finding.description.contains("10.0.0.9:10.0.0.9"),
+        "{finding:?}"
+    );
+    assert!(result
+        .suggestions
+        .iter()
+        .any(|s| s == "Review SMB signing configuration on 10.0.0.9"));
 }
 
 #[test]
